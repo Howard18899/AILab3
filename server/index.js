@@ -38,6 +38,7 @@ import { removeMember, transaction, withTeamLock } from './teams.js'
 import { teamKeys } from './team-keys.js'
 
 import { sectionRouter } from './section-routes.js'
+import { enroll, sectionFor } from './sections.js'
 
 const sessionCookie = 'vibe_session'
 await ensureAdmin()
@@ -980,6 +981,7 @@ app.post('/lab-api/admin/users/:id/relay/status', auth, adminOnly, async (req, r
 })
 
 app.post('/lab-api/admin/users/batch', auth, adminOnly, async (req, res) => {
+  const targetSection = sectionFor(req.user,req.body?.sectionId,true)
   const input = Array.isArray(req.body?.users) ? req.body.users : []
   if (!input.length || input.length > 200) {
     return res.status(400).json({ error: '每次请输入 1–200 个账号' })
@@ -1037,6 +1039,7 @@ app.post('/lab-api/admin/users/batch', auth, adminOnly, async (req, res) => {
           encryptSecret(relay.apiKey), time,
           config.defaultStudentImageVersion === 'stable' ? 'stable' : 'canary', config.defaultStudentImageVersion
         )
+        enroll(targetSection.id,Number(result.lastInsertRowid))
         created.push({
           id: Number(result.lastInsertRowid), username: entry.username,
           displayName: entry.displayName, password: entry.password, modelProvisioned: true
@@ -1059,7 +1062,7 @@ app.post('/lab-api/admin/users/batch', auth, adminOnly, async (req, res) => {
       throw error
     }
     audit(req.user.id, 'admin.users_created', null, {
-      count: created.length,
+      sectionId: targetSection.id, count: created.length,
       userIds: created.map((item) => item.id),
       initialQuota: weeklyQuota,
       imageVersion: config.defaultStudentImageVersion

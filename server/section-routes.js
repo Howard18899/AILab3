@@ -3,7 +3,7 @@ import path from 'node:path'
 import { db, now, findUserById, findUserByUsername, publicUser, audit } from './db.js'
 import { normalizeUsername, validUsername, hashPassword } from './security.js'
 import { transaction, withTeamLock, member, archiveTeam } from './teams.js'
-import { check, sectionFor, enrolled, teachingOnly } from './sections.js'
+import { check, sectionFor, enrolled, teachingOnly, enroll } from './sections.js'
 
 function clean(value,n) { return String(value ?? '').trim().slice(0,n) }
 function overview(section,user) {
@@ -85,6 +85,20 @@ export function sectionRouter({auth,adminOnly,cancelExports}) {
       FROM enrollments e JOIN users u ON u.id=e.user_id WHERE e.section_id=? ORDER BY e.left_at,u.username`).all(s.id)
     const exemptions=[]
     res.json({students,exemptions})
+  })
+  router.post('/sections/:id/enroll',...admin,async(req,res)=>{
+    const {userIds,from}=req.body
+    check(Array.isArray(userIds) && userIds.length && userIds.every(Number.isSafeInteger),'请选择要分班的学生',400)
+    await withTeamLock(()=>transaction(()=>{
+      const target=sectionFor(req.user,req.params.id,true)
+      check(!from,'本阶段仅支持新入班',400)
+      const old=null
+      for (const uid of new Set(userIds)) {
+        enroll(target.id,uid,!!old)
+        audit(req.user.id,old?'sections.transferred':'sections.enrolled',uid,{sectionId:target.id,from:old?.id})
+      }
+    }))
+    res.json({ok:true})
   })
   return router
 }

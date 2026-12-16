@@ -16,6 +16,14 @@ export function sectionFor(user, id, write = false) {
 export function enrolled(sectionId, userId) {
   return db.prepare('SELECT 1 FROM enrollments WHERE section_id=? AND user_id=? AND left_at IS NULL').get(sectionId,Number(userId))
 }
+export function enroll(sectionId, userId, exemptPrevious = false) {
+  const section = db.prepare('SELECT * FROM sections WHERE id=? AND archived=0').get(Number(sectionId))
+  check(section, '请选择未归档班级',400)
+  check(db.prepare("SELECT 1 FROM users WHERE id=? AND role='student'").get(userId), '学生不存在',404)
+  check(!db.prepare('SELECT 1 FROM enrollments WHERE user_id=? AND term=? AND left_at IS NULL').get(userId,section.term),
+    '该学生本学期已分班，请使用转班功能',409)
+  db.prepare('INSERT INTO enrollments(section_id,user_id,term,joined_at) VALUES(?,?,?,?)').run(section.id,userId,section.term,now())
+}
 export function teachingOnly(req,res,next) {
   check(['teacher','admin'].includes(req.user.role) && !req.user.must_change_password)
   next()

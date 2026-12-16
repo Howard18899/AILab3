@@ -1,6 +1,7 @@
 <script setup>
 import { computed, inject, onMounted, ref, watch } from 'vue'
 import { api,formatTime } from '../api.js'
+import { parseStudentList } from '../student-list.js'
 import AdminAnnouncement from './AdminAnnouncement.vue'
 const emit=defineEmits(['notify','refresh','navigate'])
 const group=inject('active'),groups=inject('groups'),admin=inject('admin'),demo=inject('demo')
@@ -9,6 +10,7 @@ const tab=ref('roster'),modal=ref(''),form=ref({}),error=ref(''),busy=ref(false)
 const students=ref([]),users=ref([]),members=ref([]),exemptions=ref([]),logs=ref([])
 const selected=ref([]),batch=ref(''),created=ref([]),notice=ref('')
 const teachers=computed(()=>users.value.filter(u=>u.role==='teacher'))
+const available=computed(()=>users.value.filter(u=>u.role==='student'&&!members.value.some(m=>m.user_id===u.id && m.term===group.value?.term)))
 const filtered=computed(()=>students.value.filter(u=>!u.leftAt && (u.username+u.displayName).toLowerCase().includes(search.value.trim().toLowerCase())))
 const sid=()=>group.value?.id
 async function load(){
@@ -54,11 +56,30 @@ async function send(action,success='已保存'){
   } finally {busy.value=false}
 }
 const post=(path,body)=>api('/lab-api/sections'+path,{method:'POST',body})
+async function importBatch() {
+  const input=parseStudentList(batch.value)
+  const r=await fetch('/lab-api/admin/users/batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sectionId:sid(),users:input})})
+  const messages=(await r.text()).trim().split('\n').map(line=>JSON.parse(line))
+  const last=messages.at(-1)
+  if (!r.ok || last.type!=='complete') throw new Error(last.error||'创建中断，请刷新后核对名单')
+  batch.value=''
+  created.value=last.users
+  modal.value='账号已创建'
+}
+function download(){
+  const rows=[['账号','姓名','初始密码'],...created.value.map(u=>[u.username,u.displayName,u.password])]
+  const csv=rows.map(row=>row.map(x=>'"'+String(x).replace(/^[=+@-]/,"'$&").replaceAll('"','""')+'"').join(',')).join('\r\n')
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'}))
+  a.download='初始账号.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+}
 async function submit(){
   const f=form.value
   switch(modal.value){
     case '班级设置': return (await post('',f)).id
     case '教师账号': await post('/teachers',f);break
+    case '创建学生': return importBatch()
+    case '加入已有账号': await post('/'+sid()+'/enroll',{userIds:selected.value});break
   }
 }
 </script>
@@ -72,7 +93,7 @@ async function submit(){
     </div>
   </div>
   <div class="switch-tabs">
-    <button :class="{on:tab==='roster'}" @click="tab='roster'">教学班</button>
+    <button :class="{on:tab==='roster'}" @click="tab='roster'">班级与学生</button>
     <button v-if="admin" :class="{on:tab==='teachers'}" @click="tab='teachers'">教师账号</button>
   </div>
   <section v-if="tab==='teachers'" class="sheet">
@@ -94,6 +115,22 @@ async function submit(){
       <div v-if="!group.archived" class="bar"><input v-model="notice" maxlength="3000" placeholder="输入本班公告，清空后保存可撤下" aria-label="班级公告" style="flex:1">
         <button class="button secondary compact" :disabled="busy" @click="send(()=>post('/'+sid()+'/announcement',{text:notice}))">保存公告</button>
       </div>
+    </section>
+    <p v-if="loading" class="muted">正在读取学生名单…</p>
+    <section v-else class="sheet">
+      <div class="school-head"><h2>学生名单 <small>{{filtered.length}} 人</small></h2>
+        <div class="bar">
+          <input v-model="search" type="search" placeholder="搜索姓名或账号" aria-label="搜索学生">
+          <template v-if="admin && !group.archived">
+            <button class="button secondary compact" @click="open('加入已有账号')">加入已有账号</button>
+            <button class="button primary compact" @click="open('创建学生')">＋ 创建学生</button>
+          </template>
+        </div>
+      </div>
+      <div v-for="u in filtered" :key="u.id" class="person">
+        <strong>{{u.displayName}}</strong><span>{{u.username}}</span><span>{{u.team||'未组队'}}</span><span>{{u.disabled?'已停用':'正常'}}</span>
+      </div>
+      <p v-if="!filtered.length" class="muted">没有符合条件的学生。</p>
     </section>
   </template>
   <p v-else class="sheet">{{admin?'请先新建班级或添加教师账号。':'暂未分配班级。'}}</p>
@@ -117,6 +154,20 @@ async function submit(){
         <label>姓名<input v-model.trim="form.displayName" maxlength="50" required></label>
         <label>{{form.id?'重置密码（留空不改）':'初始密码'}}<input type="password" autocomplete="new-password" :required="!form.id" minlength="8" maxlength="128" v-model="form.password"></label>
         <label v-if="form.id" class="pick"><input type="checkbox" v-model="form.disabled">停用账号</label>
+      </template>
+      <template v-else-if="modal==='创建学生'">
+        <p>将直接加入 {{group.term}} · {{group.name}}。粘贴 Excel 名单或导入 CSV，每行填写账号、姓名、可选密码，留空自动生成密码。每批最多 200 人。</p>
+        <input type="file" accept=".csv,.txt,.tsv" @change="async e=>{if(e.target.files[0])batch=await e.target.files[0].text()}">
+        <textarea v-model="batch" required rows="7" placeholder="20270001,张三&#10;20270002,李四"></textarea>
+      </template>
+      <template v-else-if="modal==='账号已创建'">
+        <p>请及时保存初始密码。关闭后将不再显示。</p>
+        <div v-for="u in created" :key="u.id">{{u.displayName}} · {{u.username}} · <code>{{u.password}}</code></div>
+        <button type="button" class="button primary" @click="download">下载账号 CSV</button>
+      </template>
+      <template v-else-if="modal==='加入已有账号'">
+        <p>仅显示 {{group.term}} 尚未分班的学生。</p>
+        <label v-for="u in available" :key="u.id" class="pick"><input type="checkbox" v-model="selected" :value="u.id">{{u.displayName}} · {{u.username}}</label>
       </template>
       <p v-if="error" class="form-error" role="alert">{{error}}</p>
       <div class="bar"><button type="button" class="button secondary" :disabled="busy" @click="modal=''">关闭</button>

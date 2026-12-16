@@ -1,8 +1,12 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { parseStudentList } from '../student-list.js'
+import { inject, computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api, formatTime } from '../api.js'
 import AdminAnnouncement from './AdminAnnouncement.vue'
 
+const groups = inject('groups')
+const activeSection = inject('active')
+const batchSection = ref(null)
 const emit = defineEmits(['notify'])
 const users = ref([])
 const usageError = ref('')
@@ -319,28 +323,24 @@ function resetListControls() {
   sortDirection.value = 'desc'
 }
 
-function parseBatch() {
-  return batchText.value.split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
-    const [username, displayName, password] = line.split(/[,，\t]/).map((part) => part?.trim())
-    return { username, displayName: displayName || username, password: password || undefined }
-  })
-}
-
 async function openCreate() {
+  const available = groups.value.filter(group => !group.archived)
+  if (!available.length) return emit('notify', '请先在教学班管理中创建在授班级', 'warning')
+  batchSection.value = available.find(group => group.id === activeSection.value?.id)?.id ?? available[0].id
   showCreate.value = true
   if (quotaPolicy.value.weeklyQuota === null) await loadQuotaSettings(true).catch(() => {})
 }
 
 async function createUsers() {
   busy.value = true
-  const input = parseBatch()
-  batchProgress.value = { completed: 0, total: input.length }
   try {
+    const input = parseStudentList(batchText.value, { allowUsernameOnly: true })
+    batchProgress.value = { completed: 0, total: input.length }
     const response = await fetch('/lab-api/admin/users/batch', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ users: input })
+      body: JSON.stringify({ users: input,sectionId:batchSection.value })
     })
     if (!response.ok) {
       const data = await response.json().catch(() => ({}))
@@ -1030,6 +1030,7 @@ watch(tokenUserTotalPages, (value) => { if (tokenUserPage.value > value) tokenUs
       <button class="modal-close" @click="closeCreate">×</button>
       <template v-if="!credentials.length">
         <p class="overline">BATCH ONBOARDING</p><h2>批量创建学生账号</h2>
+        <label>加入教学班<select v-model="batchSection" required><option v-for="g in groups.filter(s=>!s.archived)" :key="g.id" :value="g.id">{{g.term}} · {{g.name}}</option></select></label>
         <p class="muted">每行一个学生，格式：<code>账号, 姓名, 密码（可留空）</code>。留空密码会安全随机生成。</p>
         <p class="quota-create-hint">新账号的目标镜像默认为 <strong>{{ imageVersionLabel(defaultImageVersion) }}</strong>；现有账号不会因此变更。</p>
         <p v-if="quotaPolicy.weeklyQuota !== null" class="quota-create-hint">新账号将获得 <strong>{{ formatNumber(quotaPolicy.weeklyQuota) }} 单位</strong>周额度，可在“额度管理”中修改默认值。</p>
