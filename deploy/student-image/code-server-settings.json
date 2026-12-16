@@ -1,0 +1,7 @@
+{
+  "chat.disableAIFeatures": true,
+  "workbench.activityBar.showAccounts": false,
+  "workbench.startupEditor": "terminal",
+  "terminal.integrated.defaultLocation": "view",
+  "telemetry.telemetryLevel": "off"
+}

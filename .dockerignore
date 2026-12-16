@@ -1,0 +1,7 @@
+**
+!deploy/
+!deploy/teamwork/
+!deploy/teamwork/Dockerfile
+!server/
+!server/teamwork/
+!server/teamwork/git-worker.py

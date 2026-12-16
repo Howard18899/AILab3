@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'">
+<title>课程对话记录</title>
+<style>
+  body { max-width: 960px; margin: 40px auto; padding: 0 20px; color: #232b26; background: #f6f6f0; font: 16px/1.6 system-ui, sans-serif; }
+  article { margin: 20px 0; padding: 20px; background: white; border: 1px solid #dce1d7; border-radius: 8px; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+  small, #status { color: #596454; } button, input { font: inherit; margin-right: 12px; }
+  .error { color: #ac301b; } details { border-top: 1px solid #ddd; padding-top: 8px; }
+</style>
+<h1>课程对话记录</h1>
+<p>选择解压后某名学生目录中的「对话记录.jsonl」。文件仅在本机浏览器读取，无需联网。</p>
+<input id="file" type="file" accept=".jsonl"><p id="status">保留提问、完整回复、工具信息及请求状态。重复历史可展开查看；图片原文、系统提示词不包含在内。</p>
+<nav><button id="previous" disabled>上一页</button><span id="page"></span><button id="next" disabled>下一页</button></nav>
+<main id="records"></main>
+<script>
+  const element = (tag, text, parent) => {
+    const node = document.createElement(tag)
+    if (text != null) node.textContent = text
+    parent?.append(node)
+    return node
+  }
+  const status = document.querySelector('#status')
+  const container = document.querySelector('#records')
+  const previous = document.querySelector('#previous')
+  const next = document.querySelector('#next')
+  let records = []
+  let byId = new Map()
+  let page = 0
+  const valueText = (value) => typeof value === 'string' ? value : JSON.stringify(value, null, 2)
+  function messages(parent, values) {
+    for (const message of values || []) {
+      element('strong', { user: '学生', assistant: 'AI', tool: '工具结果' }[message.role] || message.role, parent)
+      element('pre', valueText(message.content), parent)
+      if (message.tools) element('pre', valueText(message.tools), parent)
+    }
+  }
+  function restore(record) {
+    const chain = [record]
+    while (chain.at(-1).historyRef) chain.push(byId.get(chain.at(-1).historyRef.recordId))
+    let result = []
+    for (const item of chain.reverse()) result = result.slice(0, item.historyRef?.messageCount || 0).concat(item.messages || [])
+    return result
+  }
+  function render() {
+    container.replaceChildren()
+    const pages = Math.max(1, Math.ceil(records.length / 20))
+    document.querySelector('#page').textContent = `${page + 1} / ${pages}　`
+    previous.disabled = page === 0
+    next.disabled = page + 1 >= pages
+    for (const record of records.slice(page * 20, (page + 1) * 20)) {
+      const article = element('article', null, container)
+      element('small', `${record.startedAt || ''} · ${record.model || '未知模型'} · 状态 ${record.statusCode || '未知'}`, article)
+      if (record.requestTruncated || record.responseTruncated) element('p', '此请求正文超过采集上限，内容不完整。', article).className = 'error'
+      if (!record.captureVersion || record.captureVersion < 3) element('small', '旧版缓存：工具详情可能不完整。', article)
+      if (record.historyRef) {
+        const details = element('details', null, article)
+        element('summary', `已省略 ${record.historyRef.messageCount} 条重复历史（展开查看）`, details)
+        details.addEventListener('toggle', () => {
+          if (!details.open || details.dataset.loaded) return
+          details.dataset.loaded = '1'
+          messages(details, restore(record).slice(0, record.historyRef.messageCount))
+        })
+      }
+      messages(article, record.messages)
+      if (record.prompt) { element('strong', '学生', article); element('pre', record.prompt, article) }
+      element('strong', 'AI 回复', article)
+      for (const part of record.reply || []) element('pre', part.type === 'text' ? part.text : valueText(part), article)
+      if (record.error) element('pre', valueText(record.error), article).className = 'error'
+    }
+  }
+  document.querySelector('#file').addEventListener('change', async (event) => {
+    const file = event.target.files[0]
+    if (!file) return
+    status.textContent = '正在读取…'
+    try {
+      const parsed = (await file.text()).split(/\r?\n/).filter((line) => line.trim()).map((line) => JSON.parse(line))
+      const ids = new Map()
+      const lengths = new Map()
+      for (const record of parsed) {
+        const reference = record.historyRef
+        if (!Array.isArray(record.messages) || (record.recordId != null && ids.has(record.recordId))) throw new Error('invalid record')
+        if (reference && (!ids.has(reference.recordId) || !Number.isSafeInteger(reference.messageCount) || reference.messageCount < 1 || reference.messageCount > lengths.get(reference.recordId))) throw new Error('invalid history')
+        ids.set(record.recordId, record)
+        lengths.set(record.recordId, (reference?.messageCount || 0) + record.messages.length)
+      }
+      records = parsed
+      byId = ids
+      page = 0
+      status.textContent = `${file.name} · 共 ${records.length} 次请求，每页 20 次。重复历史仅在展开时还原。`
+      render()
+    } catch {
+      records = []
+      byId.clear()
+      render()
+      status.textContent = '无法读取：请选择完整的对话记录.jsonl，历史引用需要保留前面的记录。'
+    }
+  })
+  previous.addEventListener('click', () => { page -= 1; render() })
+  next.addEventListener('click', () => { page += 1; render() })
+</script>
+</html>

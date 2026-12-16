@@ -1,0 +1,8 @@
+.git
+.gitignore
+*.tar
+*.tar.gz
+*.ticket
+.env
+data
+release

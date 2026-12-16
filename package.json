@@ -1,0 +1,39 @@
+{
+  "name": "vibe-coding-class",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n api,web -c cyan,magenta \"node --watch server/index.js\" \"vite --host 0.0.0.0\"",
+    "build": "vite build",
+    "setup:new-api": "node scripts/provision-new-api-admin.js",
+    "start": "node server/index.js",
+    "test:exports": "node --test tests/zip.test.js tests/audit-dialogue.test.js tests/course-exports.test.js",
+    "test:announcements": "node --test tests/announcements.test.js",
+    "check": "node --check server/index.js && node --check server/iaaa.js && node --check server/announcements.js && node --check server/db.js && node --check server/config.js && node --check server/notifications.js && node --check server/docker.js && node --check server/new-api.js && node --check server/new-api-maintenance.js && node --check server/new-api-audit.js && node --check server/new-api-audit-worker.js && node --check server/audit-dialogue.js && node --check server/dsh-relay.js && node --check server/course.js && node --check server/course-routes.js && node --check server/public-resources.js && node --check server/zip.js && node --check scripts/provision-new-api-admin.js && node --check server/teams.js && node --check server/team-routes.js && node --check server/team-keys.js && node --check server/team-key-seeds.js && node --check server/team-git.js && node --check server/team-assignments.js && vite build",
+    "test:teamwork": "node --test tests/teamwork.test.js && python3 -m unittest discover -s tests -p test_team_git.py",
+    "build:teamwork-image": "docker build -f deploy/teamwork/Dockerfile -t vibe-teamwork-git:2 .",
+    "test:team-assignments": "node --test tests/team-assignments.test.js",
+    "test:relay": "node --test tests/new-api-recovery.test.js tests/new-api-maintenance.test.js"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-unicode11": "^0.9.0",
+    "@xterm/xterm": "^6.0.0",
+    "dompurify": "^3.4.16",
+    "dotenv": "^17.2.1",
+    "express": "^5.2.1",
+    "http-proxy": "^1.18.1",
+    "node-pty": "^1.1.0",
+    "vue": "^3.5.41",
+    "ws": "^8.21.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.1",
+    "concurrently": "^9.2.1",
+    "vite": "^8.2.1"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}
