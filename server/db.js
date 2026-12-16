@@ -602,3 +602,24 @@ db.exec(`
 if (!db.prepare('PRAGMA table_info(team_assignments)').all().some(column => column.name === 'all_teams')) {
   db.exec('ALTER TABLE team_assignments ADD COLUMN all_teams INTEGER NOT NULL DEFAULT 0')
 }
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS sections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, term TEXT NOT NULL,
+    schedule TEXT DEFAULT '', location TEXT DEFAULT '', description TEXT DEFAULT '',
+    announcement TEXT DEFAULT '', archived INTEGER NOT NULL DEFAULT 0,
+    late_enabled INTEGER DEFAULT 1, late_hours INTEGER DEFAULT 168,
+    UNIQUE(term,name)
+  );
+  CREATE TABLE IF NOT EXISTS section_staff (
+    section_id INTEGER REFERENCES sections(id), user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY(section_id,user_id)
+  );
+  CREATE TABLE IF NOT EXISTS enrollments (
+    id INTEGER PRIMARY KEY, section_id INTEGER NOT NULL REFERENCES sections(id),
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    term TEXT NOT NULL, joined_at INTEGER NOT NULL, left_at INTEGER
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS one_section_per_term ON enrollments(user_id,term) WHERE left_at IS NULL;
+  CREATE INDEX IF NOT EXISTS section_roster ON enrollments(section_id,left_at,user_id);
+`)

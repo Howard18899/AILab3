@@ -1,0 +1,90 @@
+import express from 'express'
+import path from 'node:path'
+import { db, now, findUserById, findUserByUsername, publicUser, audit } from './db.js'
+import { normalizeUsername, validUsername, hashPassword } from './security.js'
+import { transaction, withTeamLock, member, archiveTeam } from './teams.js'
+import { check, sectionFor, enrolled, teachingOnly } from './sections.js'
+
+function clean(value,n) { return String(value ?? '').trim().slice(0,n) }
+function overview(section,user) {
+  const staff = db.prepare(`SELECT u.id,u.display_name displayName FROM users u JOIN section_staff s ON s.user_id=u.id
+    WHERE s.section_id=? ORDER BY u.id`).all(section.id)
+  return {...section,staff}
+}
+function setStaff(id,staff) {
+  check(Array.isArray(staff) && staff.every(uid=>Number.isSafeInteger(uid) && findUserById(uid)?.role==='teacher'),'请选择有效教师',400)
+  db.prepare('DELETE FROM section_staff WHERE section_id=?').run(id)
+  for (const uid of new Set(staff)) db.prepare('INSERT INTO section_staff VALUES(?,?)').run(id,uid)
+}
+export function sectionRouter({auth,adminOnly,cancelExports}) {
+  const router=express.Router()
+  const ready=[auth,(req,res,next)=>{check(!req.user.must_change_password,'请先修改密码');next()}]
+  const admin=[...ready,adminOnly]
+  const staff=[...ready,teachingOnly]
+  router.get('/sections',...ready,(req,res)=>{
+    const rows=db.prepare(`SELECT * FROM sections WHERE ?='admin' OR
+      (?='teacher' AND id IN (SELECT section_id FROM section_staff WHERE user_id=?)) OR
+      (?='student' AND id IN (SELECT section_id FROM enrollments WHERE user_id=? AND left_at IS NULL))
+      ORDER BY archived, term DESC, id`).all(req.user.role,req.user.role,req.user.id,req.user.role,req.user.id)
+    res.json({sections: rows.map(s=>overview(s,req.user))})
+  })
+  router.get('/sections/accounts',...admin,(_req,res)=>{
+    const users=db.prepare("SELECT * FROM users WHERE role!='admin' ORDER BY username").all().map(publicUser)
+    res.json({users,enrollments:db.prepare('SELECT user_id,section_id,term FROM enrollments WHERE left_at IS NULL').all()})
+  })
+  router.post('/sections/teachers',...admin,async(req,res)=>{
+    const {id,password,disabled}=req.body
+    const teacher=id && findUserById(Number(id))
+    const username=teacher?.username || normalizeUsername(req.body.username)
+    const name=clean(req.body.displayName,50)
+    check(!id || teacher?.role==='teacher','教师不存在',404)
+    check(validUsername(username) && name,'请填写姓名及有效的登录账号',400)
+    check(teacher || !findUserByUsername(username),'账号已存在',409)
+    check((teacher && !password) || (typeof password==='string' && password.length>=8 && password.length<=128),'密码长度须为 8 至 128 位',400)
+    const hash=password && await hashPassword(password)
+    let uid=teacher?.id
+    transaction(()=>{
+      if (!teacher) uid=Number(db.prepare("INSERT INTO users(username,display_name,password_hash,role,created_at) VALUES(?,?,?,'teacher',?)").run(username,name,hash,now()).lastInsertRowid)
+      else {
+        db.prepare('UPDATE users SET display_name=?,disabled=? WHERE id=?').run(name,Number(!!disabled),uid)
+        if (hash) db.prepare('UPDATE users SET password_hash=?,must_change_password=1 WHERE id=?').run(hash,uid)
+        if (hash || disabled) db.prepare('DELETE FROM sessions WHERE user_id=?').run(uid)
+      }
+      audit(req.user.id,'sections.teacher_saved',uid)
+    })
+    res.json({id:uid})
+  })
+  router.post('/sections',...admin,(req,res)=>{
+    const body=req.body
+    const name=clean(body.name,60), term=clean(body.term,40).replace(/\s/g,'')
+    check(name && term,'请填写班级名称和学期',400)
+    const previous=body.id ? sectionFor(req.user,body.id,true) : null
+    check(!db.prepare('SELECT 1 FROM sections WHERE name=? AND term=? AND id!=?').get(name,term,previous?.id || 0),'本学期已有同名班级',409)
+    const id=transaction(()=>{
+      const fields=[name,term,clean(body.schedule,120),clean(body.location,120),clean(body.description,1000)]
+      if (previous && previous.term!==term) {
+        check(!db.prepare('SELECT 1 FROM enrollments WHERE section_id=?').get(previous.id),'已有学生记录的班级不能更换学期',409)
+      }
+      if (previous) db.prepare('UPDATE sections SET name=?,term=?,schedule=?,location=?,description=? WHERE id=?').run(...fields,previous.id)
+      const sid=previous?.id || Number(db.prepare('INSERT INTO sections(name,term,schedule,location,description) VALUES(?,?,?,?,?)').run(...fields).lastInsertRowid)
+      setStaff(sid,body.staff || [])
+      audit(req.user.id,'sections.saved',null,{sectionId:sid,name,term,staff:body.staff})
+      return sid
+    })
+    res.json({id})
+  })
+  router.post('/sections/:id/announcement',...staff,(req,res)=>{
+    const s=sectionFor(req.user,req.params.id,true)
+    db.prepare('UPDATE sections SET announcement=? WHERE id=?').run(clean(req.body.text,3000),s.id)
+    audit(req.user.id,'sections.announcement',null,{sectionId:s.id})
+    res.json({ok:true})
+  })
+  router.get('/sections/:id/roster',...staff,(req,res)=>{
+    const s=sectionFor(req.user,req.params.id)
+    const students=db.prepare(`SELECT u.id,u.username,u.display_name displayName,u.disabled,e.joined_at joinedAt,e.left_at leftAt,NULL team
+      FROM enrollments e JOIN users u ON u.id=e.user_id WHERE e.section_id=? ORDER BY e.left_at,u.username`).all(s.id)
+    const exemptions=[]
+    res.json({students,exemptions})
+  })
+  return router
+}

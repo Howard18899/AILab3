@@ -37,11 +37,14 @@ import { teamAssignmentRouter } from './team-assignments.js'
 import { removeMember, transaction, withTeamLock } from './teams.js'
 import { teamKeys } from './team-keys.js'
 
+import { sectionRouter } from './section-routes.js'
+
+const sessionCookie = 'vibe_session'
 await ensureAdmin()
 cleanupSessions()
 
 const app = express()
-const server = http.createServer(app)
+export const server = http.createServer(app)
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 })
 const editorProxy = httpProxy.createProxyServer({ ws: true, changeOrigin: true })
 const distDir = path.resolve('dist')
@@ -83,7 +86,7 @@ function cookieOptions() {
 }
 
 function auth(req, res, next) {
-  const token = parseCookies(req.headers.cookie).vibe_session
+  const token = parseCookies(req.headers.cookie)[sessionCookie]
   const user = sessionUser(token)
   if (!user || user.disabled) return res.status(401).json({ error: '请先登录' })
   req.user = user
@@ -342,9 +345,12 @@ function sameOrigin(req, res, next) {
 
 app.use('/lab-api', sameOrigin)
 app.use('/lab-api', publicResourceRouter({ auth, adminOnly, audit }))
-app.use('/lab-api', courseRouter({ auth, adminOnly, readyStudent, audit }))
-app.use('/lab-api', teamRouter({ auth, adminOnly, readyStudent, audit }))
-app.use('/lab-api', teamAssignmentRouter({ auth, adminOnly, readyStudent, audit }))
+app.get('/lab-api/mode', (_req,res)=>res.json({demo:false}))
+app.use('/lab-api',sectionRouter({auth,adminOnly}))
+app.use('/lab-api',courseRouter({auth,adminOnly,readyStudent,audit}))
+const teamOptions={auth,adminOnly,readyStudent,audit}
+app.use('/lab-api', teamRouter(teamOptions))
+app.use('/lab-api', teamAssignmentRouter(teamOptions))
 app.use('/lab-api', announcementRouter({ auth, adminOnly, audit }))
 
 app.get('/lab-api/health', async (_req, res) => {
@@ -372,14 +378,14 @@ app.post('/lab-api/auth/login', async (req, res) => {
 
   const token = randomToken()
   createSession(user.id, token, now() + config.sessionDays * 24 * 60 * 60 * 1000)
-  res.cookie('vibe_session', token, cookieOptions())
+  res.cookie(sessionCookie, token, cookieOptions())
   audit(user.id, 'auth.login', user.id)
   res.json({ user: publicUser(user) })
 })
 
 app.post('/lab-api/auth/logout', auth, (req, res) => {
   deleteSession(req.sessionToken)
-  res.clearCookie('vibe_session', cookieOptions())
+  res.clearCookie(sessionCookie, cookieOptions())
   res.json({ ok: true })
 })
 
@@ -1027,7 +1033,7 @@ app.post('/lab-api/admin/users/batch', auth, adminOnly, async (req, res) => {
         const time = now()
         const result = statement.run(
           entry.username, entry.displayName, entry.passwordHash, time,
-          relay.newApiUserId, relay.newApiUsername, relay.newApiTokenId,
+          relay.newApiUserId ?? null, relay.newApiUsername ?? null, relay.newApiTokenId ?? null,
           encryptSecret(relay.apiKey), time,
           config.defaultStudentImageVersion === 'stable' ? 'stable' : 'canary', config.defaultStudentImageVersion
         )
@@ -1198,8 +1204,8 @@ if (fs.existsSync(distDir)) {
 }
 
 app.use((error, _req, res, _next) => {
-  console.error(error)
   const status = Number(error.status) || 500
+  if (status>=500) console.error(error)
   res.status(status).json({ error: status < 500 ? error.message : '服务器操作失败，请稍后重试' })
 })
 
@@ -1255,7 +1261,7 @@ server.on('upgrade', async (request, socket, head) => {
   try {
     const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`)
     if (url.pathname === '/harness' || url.pathname.startsWith('/harness/')) {
-      const token = parseCookies(request.headers.cookie).vibe_session
+      const token = parseCookies(request.headers.cookie)[sessionCookie]
       const user = sessionUser(token)
       if (!user || user.disabled || user.role !== 'student' || user.must_change_password) return socket.destroy()
       const target = await harnessTarget(user.id)
@@ -1271,7 +1277,7 @@ server.on('upgrade', async (request, socket, head) => {
       return harnessProxy.ws(request, socket, head, { target })
     }
     if (url.pathname === '/editor' || url.pathname.startsWith('/editor/')) {
-      const token = parseCookies(request.headers.cookie).vibe_session
+      const token = parseCookies(request.headers.cookie)[sessionCookie]
       const user = sessionUser(token)
       if (!user || user.disabled || user.role !== 'student' || user.must_change_password) return socket.destroy()
       const target = await editorTarget(user.id)
@@ -1287,7 +1293,7 @@ server.on('upgrade', async (request, socket, head) => {
       return editorProxy.ws(request, socket, head, { target })
     }
     if (url.pathname !== '/ws/terminal') return socket.destroy()
-    const token = parseCookies(request.headers.cookie).vibe_session
+    const token = parseCookies(request.headers.cookie)[sessionCookie]
     const user = sessionUser(token)
     if (!user || user.disabled || user.role !== 'student' || user.must_change_password) return socket.destroy()
     const container = await stateFor(user.id)
@@ -1378,6 +1384,6 @@ processDueQuotaRequests()
 server.listen(config.port, config.host, async () => {
   startCourseExportMaintenance()
   const dockerOk = await dockerReady()
-  console.log(`[server] Vibe Coding Lab 已监听 http://${config.host}:${config.port}`)
+  console.log(`[server] Vibe Coding Lab 已监听 http://${config.host}:${server.address().port}`)
   console.log(`[server] Docker: ${dockerOk ? '就绪' : `不可用或镜像 ${config.dockerImage} 不存在`}`)
 })

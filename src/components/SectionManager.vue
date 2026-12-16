@@ -1,0 +1,127 @@
+<script setup>
+import { computed, inject, onMounted, ref, watch } from 'vue'
+import { api,formatTime } from '../api.js'
+import AdminAnnouncement from './AdminAnnouncement.vue'
+const emit=defineEmits(['notify','refresh','navigate'])
+const group=inject('active'),groups=inject('groups'),admin=inject('admin'),demo=inject('demo')
+const loading=ref(true)
+const tab=ref('roster'),modal=ref(''),form=ref({}),error=ref(''),busy=ref(false),search=ref('')
+const students=ref([]),users=ref([]),members=ref([]),exemptions=ref([]),logs=ref([])
+const selected=ref([]),batch=ref(''),created=ref([]),notice=ref('')
+const teachers=computed(()=>users.value.filter(u=>u.role==='teacher'))
+const filtered=computed(()=>students.value.filter(u=>!u.leftAt && (u.username+u.displayName).toLowerCase().includes(search.value.trim().toLowerCase())))
+const sid=()=>group.value?.id
+async function load(){
+  try {
+    if (admin.value) {
+      const result=await api('/lab-api/sections/accounts')
+      users.value=result.users
+      members.value=result.enrollments
+    }
+    if (sid()) {
+      const result=await api('/lab-api/sections/'+sid()+'/roster')
+      students.value=result.students
+      exemptions.value=result.exemptions
+      notice.value=group.value.announcement
+    }
+  } catch(e){emit('notify',e.message,'error')} finally{loading.value=false}
+}
+onMounted(load)
+watch(modal, value=>{ if (value!=='账号已创建') created.value=[] })
+watch(()=>group.value?.announcement,v=>{notice.value=v||''})
+function open(mode,row={}){
+  error.value=''
+  form.value={...row,disabled:!!row.disabled}
+  if(mode==='班级设置') form.value.staff=(row.staff||[]).map(t=>t.id)
+  selected.value=[]
+  batch.value=''
+  modal.value=mode
+}
+async function send(action,success='已保存'){
+  if (busy.value) return
+  error.value=''
+  busy.value=true
+  const before=modal.value
+  try {
+    const newId=await action()
+    if(modal.value===before) modal.value=''
+    emit('refresh',typeof newId==='number'?newId:undefined)
+    await load()
+    emit('notify',success)
+  } catch(e){
+    error.value=e.message
+    if (!modal.value) emit('notify',e.message,'error')
+  } finally {busy.value=false}
+}
+const post=(path,body)=>api('/lab-api/sections'+path,{method:'POST',body})
+async function submit(){
+  const f=form.value
+  switch(modal.value){
+    case '班级设置': return (await post('',f)).id
+    case '教师账号': await post('/teachers',f);break
+  }
+}
+</script>
+<template>
+<main class="dashboard school">
+  <div class="school-head">
+    <div><p class="eyebrow">TEACHING SECTIONS</p><h1>{{admin?'教学班管理':'班级成员'}}</h1></div>
+    <div class="bar">
+      <AdminAnnouncement v-if="admin" @notify="(...args)=>emit('notify',...args)"/>
+      <button v-if="admin" class="button primary compact" @click="open('班级设置',{term:group?.term||''})">＋ 新建班级</button>
+    </div>
+  </div>
+  <div class="switch-tabs">
+    <button :class="{on:tab==='roster'}" @click="tab='roster'">教学班</button>
+    <button v-if="admin" :class="{on:tab==='teachers'}" @click="tab='teachers'">教师账号</button>
+  </div>
+  <section v-if="tab==='teachers'" class="sheet">
+    <div class="school-head"><h2>任课教师</h2><button class="button primary compact" @click="open('教师账号')">＋ 新建教师</button></div>
+    <p class="muted">在班级设置中勾选任课教师。同班教师拥有相同的教学权限。</p>
+    <div v-for="u in teachers" :key="u.id" class="person"><strong>{{u.displayName}}</strong><span>{{u.username}}</span>
+      <span>{{groups.filter(g=>g.staff.some(t=>t.id===u.id)).map(g=>g.name).join('、')||'未分配'}}</span>
+      <span>{{u.disabled?'已停用':'正常'}}</span><button @click="open('教师账号',u)">管理账号</button>
+    </div>
+  </section>
+  <template v-else-if="group">
+    <section class="sheet">
+      <div class="school-head"><h2>{{group.name}} <small>{{group.term}}</small></h2>
+        <div class="bar">
+          <button v-if="admin && !group.archived" @click="open('班级设置',group)">班级设置</button>
+        </div>
+      </div>
+      <p>{{group.description}}</p>
+      <div v-if="!group.archived" class="bar"><input v-model="notice" maxlength="3000" placeholder="输入本班公告，清空后保存可撤下" aria-label="班级公告" style="flex:1">
+        <button class="button secondary compact" :disabled="busy" @click="send(()=>post('/'+sid()+'/announcement',{text:notice}))">保存公告</button>
+      </div>
+    </section>
+  </template>
+  <p v-else class="sheet">{{admin?'请先新建班级或添加教师账号。':'暂未分配班级。'}}</p>
+  <div v-if="modal" class="modal-backdrop">
+    <form role="dialog" :aria-label="modal" class="modal-card class-form" @submit.prevent="send(submit)">
+      <button class="modal-close" type="button" :disabled="busy" @click="modal=''">×</button>
+      <h2>{{modal}}</h2>
+      <template v-if="modal==='班级设置'">
+        <label>学期<input required v-model.trim="form.term" maxlength="40" list="terms" placeholder="例如 2027春季"></label>
+        <datalist id="terms"><option v-for="term in Array.from(new Set(groups.map(g=>g.term)))" :key="term">{{term}}</option></datalist>
+        <label>班级名称<input v-model.trim="form.name" required maxlength="60"></label>
+        <label>上课时间<input v-model.trim="form.schedule" maxlength="120"></label>
+        <label>上课地点<input v-model.trim="form.location" maxlength="120"></label>
+        <label>班级简介<textarea v-model="form.description" maxlength="1000"></textarea></label>
+        <strong>任课教师 · 可多选</strong>
+        <p v-if="!teachers.length">可先建班，添加教师账号后再分配。</p>
+        <label v-for="t in teachers" :key="t.id" class="pick"><input v-model="form.staff" type="checkbox" :value="t.id">{{t.displayName}} · {{t.username}} {{t.disabled?'已停用':''}}</label>
+      </template>
+      <template v-else-if="modal==='教师账号'">
+        <label>账号<input v-model.trim="form.username" :disabled="!!form.id" required></label>
+        <label>姓名<input v-model.trim="form.displayName" maxlength="50" required></label>
+        <label>{{form.id?'重置密码（留空不改）':'初始密码'}}<input type="password" autocomplete="new-password" :required="!form.id" minlength="8" maxlength="128" v-model="form.password"></label>
+        <label v-if="form.id" class="pick"><input type="checkbox" v-model="form.disabled">停用账号</label>
+      </template>
+      <p v-if="error" class="form-error" role="alert">{{error}}</p>
+      <div class="bar"><button type="button" class="button secondary" :disabled="busy" @click="modal=''">关闭</button>
+        <button v-if="modal!=='账号已创建'" class="button primary" :disabled="busy || (modal==='转班' && (!!form.team || !form.target)) || (modal==='加入已有账号'&&!selected.length)">{{busy?'正在处理…':'确认保存'}}</button></div>
+    </form>
+  </div>
+</main>
+</template>

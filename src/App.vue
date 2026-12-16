@@ -1,15 +1,55 @@
 <script setup>
-import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, provide, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { api } from './api.js'
-import StudentDashboard from './components/StudentDashboard.vue'
-import StudentModelUsage from './components/StudentModelUsage.vue'
-import AdminDashboard from './components/AdminDashboard.vue'
-import StudentCourse from './components/StudentCourse.vue'
-import AdminCourse from './components/AdminCourse.vue'
+const StudentDashboard=defineAsyncComponent(()=>import('./components/StudentDashboard.vue'))
+const StudentModelUsage=defineAsyncComponent(()=>import('./components/StudentModelUsage.vue'))
+const AdminDashboard=defineAsyncComponent(()=>import('./components/AdminDashboard.vue'))
+const StudentCourse=defineAsyncComponent(()=>import('./components/StudentCourse.vue'))
+const AdminCourse=defineAsyncComponent(()=>import('./components/AdminCourse.vue'))
 import PasswordChange from './components/PasswordChange.vue'
 import PublicResources from './components/PublicResources.vue'
 import StudentAnnouncement from './components/StudentAnnouncement.vue'
 
+import SectionManager from './components/SectionManager.vue'
+import './sections.css'
+
+const demo = ref(false)
+const groups = ref([])
+const currentId = ref(null)
+const active = computed(()=>groups.value.find(g=>g.id===currentId.value))
+const staff = computed(()=>user.value && user.value.role!=='student')
+const admin = computed(()=>user.value?.role==='admin')
+const loadingGroups = ref(false)
+const archived = computed(()=>!!active.value?.archived)
+provide('demo',demo)
+provide('admin',admin)
+provide('archived',archived)
+provide('groups',groups)
+provide('active',active)
+let requestVersion = 0
+function select(id) {
+  currentId.value=id
+  if (user.value && id) sessionStorage.setItem('group:'+user.value.id,String(id))
+}
+function navigate(page,id) {
+  if (id) select(id)
+  section.value=page
+  if (page==='home') refresh()
+}
+async function refresh(preferred) {
+  if (!user.value || user.value.mustChangePassword) return
+  const version=++requestVersion
+  const uid=user.value.id
+  if (!groups.value.length) loadingGroups.value=true
+  try {
+    const result=await api('/lab-api/sections')
+    if (uid!==user.value?.id || version!==requestVersion) return
+    groups.value=result.sections
+    const id=preferred || currentId.value || Number(sessionStorage.getItem('group:'+uid))
+    select(result.sections.find(g=>g.id===id)?.id ?? result.sections[0]?.id ?? null)
+  } catch(e) { notify(e.message,'error') }
+  finally { if(version===requestVersion) loadingGroups.value=false }
+}
 const Teamwork = defineAsyncComponent(() => import('./components/Teamwork.vue'))
 const user = ref(null)
 const loading = ref(true)
@@ -44,13 +84,13 @@ function teamworkRevoked() {
 watch(section, (value) => localStorage.setItem(sectionStorageKey, value))
 
 function defaultSection(userValue = user.value) {
-  return userValue?.role === 'admin' ? 'course' : 'workspace'
+  return userValue?.role === 'student' ? 'course' : 'manage'
 }
 
 function restoreSection(userValue) {
-  const allowed = userValue.role === 'admin'
-    ? ['course', 'operations', 'public-resources', 'teamwork']
-    : ['workspace', 'model-usage', 'course', 'public-resources', ...(userValue.teamworkEnabled ? ['teamwork'] : [])]
+  const allowed = userValue.role !== 'student'
+    ? ['manage',...(userValue.role==='admin'?['course']:[]),...(userValue.role==='admin'?['teamwork']:[]),'public-resources',...(userValue.role==='admin'&&!demo.value?['operations']:[])]
+    : ['workspace','course','public-resources','model-usage',...(userValue.teamworkEnabled?['teamwork']:[])]
   if (!allowed.includes(section.value)) section.value = defaultSection(userValue)
 }
 
@@ -62,7 +102,9 @@ function notify(message, type = 'success') {
 
 async function loadUser() {
   try {
+    demo.value=(await api('/lab-api/mode')).demo
     user.value = (await api('/lab-api/auth/me')).user
+    await refresh()
     restoreSection(user.value)
   } catch (error) {
     if (error.status !== 401) notify(error.message, 'error')
@@ -78,6 +120,7 @@ async function login() {
     user.value = (await api('/lab-api/auth/login', { method: 'POST', body: credentials.value })).user
     section.value = defaultSection(user.value)
     credentials.value.password = ''
+    await refresh()
   } catch (error) {
     loginError.value = error.message
   } finally {
@@ -88,6 +131,10 @@ async function login() {
 async function logout() {
   try { await api('/lab-api/auth/logout', { method: 'POST' }) } catch {}
   user.value = null
+  requestVersion++
+  groups.value=[]
+  select(null)
+  loadingGroups.value=false
   showPasswordChange.value = false
 }
 
@@ -101,6 +148,7 @@ function closePublicResources() {
 
 function passwordChanged(updatedUser) {
   user.value = updatedUser
+  refresh()
   showPasswordChange.value = false
   notify('密码已更新，可以继续使用平台')
 }
@@ -126,10 +174,10 @@ onMounted(() => {
     <section class="login-story">
       <div class="eyebrow">VIBE CODING · 课程实验室</div>
       <h1>在这里，<br><em>探索智能体。</em></h1>
-      <p>你的云端工作区已经准备就绪。</p>
+      <p>{{ demo ? '在课程实验室里，体验从发布到提交的完整过程。' : '你的云端工作区已经准备就绪。' }}</p>
       <div class="story-footer">
         <span class="pulse-dot"></span>
-        <span>课程演示</span>
+        <span>{{ demo ? '本地演示 · 数据独立保存' : '课程实验室' }}</span>
       </div>
     </section>
     <section class="login-panel">
@@ -163,13 +211,20 @@ onMounted(() => {
         <img class="topbar-logo" src="/assets/branding/lab-logo.svg" alt="课程实验室 实验平台">
       </div>
       <nav v-if="!user.mustChangePassword" class="topbar-nav">
-        <template v-if="user.role === 'admin'"><button :class="{ active: section === 'operations' }" @click="section = 'operations'">运行管理</button><button :class="{ active: section === 'course' }" @click="section = 'course'">课程与作业</button></template>
-        <template v-else><button :class="{ active: section === 'workspace' }" @click="section = 'workspace'">实验工作区</button><button :class="{ active: section === 'model-usage' }" @click="section = 'model-usage'">模型与用量</button><button :class="{ active: section === 'course' }" @click="section = 'course'">课程资料</button></template>
-        <button v-if="user.role === 'admin' || user.teamworkEnabled" :class="{ active: section === 'teamwork' }" @click="section = 'teamwork'">{{ user.role === 'admin' ? '团队管理' : '团队协作' }}</button>
+        <template v-if="staff">
+          <button :class="{active:section==='manage'}" @click="navigate('manage')">{{ admin?'教学班管理':'班级成员' }}</button>
+          <button v-if="admin && !demo" :class="{active:section==='operations'}" @click="navigate('operations')">运行管理</button>
+        </template>
+        <template v-else>
+          <button :class="{active:section==='workspace'}" @click="navigate('workspace')">实验工作区</button>
+          <button :class="{active:section==='model-usage'}" @click="navigate('model-usage')">模型与用量</button>
+        </template>
+        <button v-if="admin || !staff" :class="{active:section==='course'}" @click="navigate('course')">{{ staff?'课程与作业':'课程资料' }}</button>
+        <button v-if="admin || user.teamworkEnabled" :class="{active:section==='teamwork'}" @click="navigate('teamwork')">{{ staff?'团队管理':'团队协作' }}</button>
         <button :class="{ active: section === 'public-resources' }" @click="openPublicResources">公共素材</button>
       </nav>
       <div class="topbar-user">
-        <span class="role-pill">{{ user.role === 'admin' ? 'TA 管理台' : '学生工作台' }}</span>
+        <span class="role-pill">{{ demo?'演示 · ':'' }}{{ admin?'管理员':staff?'教师':'学生' }}</span>
         <div class="user-copy"><strong>{{ user.displayName }}</strong><span>@{{ user.username }}</span></div>
         <button v-if="!user.mustChangePassword" class="topbar-password" @click="showPasswordChange = true">修改密码</button>
         <button class="icon-button" title="退出登录" @click="logout">↗</button>
@@ -180,12 +235,25 @@ onMounted(() => {
 
     <PasswordChange v-if="user.mustChangePassword || showPasswordChange" :user="user" :forced="user.mustChangePassword" @changed="passwordChanged" @cancel="showPasswordChange = false" />
     <PublicResources v-else-if="section === 'public-resources'" :admin="user.role === 'admin'" @notify="notify" />
-    <Teamwork v-else-if="section === 'teamwork' && (user.role === 'admin' || user.teamworkEnabled)" :user="user" :admin="user.role === 'admin'" @notify="notify" @revoked="teamworkRevoked" />
-    <AdminDashboard v-else-if="user.role === 'admin' && section === 'operations'" @notify="notify" />
-    <AdminCourse v-else-if="user.role === 'admin'" @notify="notify" />
-    <StudentDashboard v-else-if="section === 'workspace'" :user="user" @notify="notify" />
-    <StudentModelUsage v-else-if="section === 'model-usage'" @notify="notify" />
-    <StudentCourse v-else @notify="notify" />
+    <AdminDashboard v-else-if="admin && !demo && section==='operations'" @notify="notify" />
+    <StudentDashboard v-else-if="!staff && !demo && section==='workspace'" :user="user" @notify="notify" />
+    <StudentModelUsage v-else-if="!staff && !demo && section==='model-usage'" @notify="notify" />
+    <Teamwork v-else-if="section==='teamwork' && (admin || user.teamworkEnabled)" :user="user" :admin="admin" @notify="notify" @revoked="teamworkRevoked" />
+    <p v-else-if="loadingGroups" class="dashboard">正在加载班级…</p>
+    <AdminCourse v-else-if="admin && section==='course'" @notify="notify" />
+    <StudentCourse v-else-if="!staff" @notify="notify" />
+    <template v-else>
+      <div v-if="active" class="class-strip">
+        <select :value="currentId" aria-label="当前教学班" @change="select(Number($event.target.value))">
+          <option v-for="g in groups" :key="g.id" :value="g.id">{{g.archived?'[已归档] ':''}}{{g.term}} · {{g.name}}</option>
+        </select>
+        <span>{{ active.schedule }}　{{ active.location }}</span>
+        <span>{{ active.staff.map(t=>t.displayName).join('、') || '暂无任课教师' }}</span>
+        <button class="button secondary compact" @click="refresh()">刷新班级</button>
+        <div v-if="active.announcement" class="class-notice"><b>班级公告</b> {{ active.announcement }}</div>
+      </div>
+      <SectionManager v-if="staff && section==='manage'" :key="currentId" @notify="notify" @refresh="refresh" @navigate="navigate"/>
+    </template>
   </div>
 
   <Transition name="toast">
