@@ -18,7 +18,7 @@ db.exec(`
     username TEXT NOT NULL UNIQUE COLLATE NOCASE,
     display_name TEXT NOT NULL,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'admin')),
+    role TEXT NOT NULL DEFAULT 'student' CHECK (role IN ('student', 'admin', 'teacher')),
     disabled INTEGER NOT NULL DEFAULT 0,
     must_change_password INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
@@ -254,6 +254,27 @@ for (const table of ['quota_requests', 'assignment_extension_requests']) {
     db.exec('ROLLBACK')
     throw error
   }
+}
+
+// Extend the original two-role CHECK without changing existing user IDs.
+const userSchema = db.prepare("SELECT sql FROM sqlite_master WHERE name='users'").get().sql
+if (userSchema.includes("role IN") && !userSchema.includes("'teacher'")) {
+  const replacement = userSchema.replace(/CREATE TABLE\s+users/i, 'CREATE TABLE users_next')
+    .replace(/role IN\s*\('student',\s*'admin'\)/, "role IN ('student','admin','teacher')")
+  if (!replacement.includes("'teacher'")) throw new Error('无法识别账号表结构')
+  const indexes = db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name='users' AND type IN ('index','trigger') AND sql IS NOT NULL").all()
+  const sequence = db.prepare("SELECT seq FROM sqlite_sequence WHERE name='users'").get()?.seq || 0
+  db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE')
+  try {
+    db.exec(replacement + '; INSERT INTO users_next SELECT * FROM users; DROP TABLE users; ALTER TABLE users_next RENAME TO users;')
+    for (const entry of indexes) db.exec(entry.sql)
+    db.prepare("UPDATE sqlite_sequence SET seq=max(seq,?) WHERE name='users'").run(sequence)
+    if (db.prepare('PRAGMA foreign_key_check').get()) throw new Error('账号关联校验失败')
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  } finally { db.exec('PRAGMA foreign_keys=ON') }
 }
 
 const runtimeSettingDefaults = {
