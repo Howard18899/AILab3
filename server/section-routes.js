@@ -1,9 +1,12 @@
 import express from 'express'
+import fs from 'node:fs'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { db, now, findUserById, findUserByUsername, publicUser, audit } from './db.js'
 import { normalizeUsername, validUsername, hashPassword } from './security.js'
 import { transaction, withTeamLock, member, archiveTeam } from './teams.js'
 import { sectionFor, enrolled, enroll, check, teachingOnly, roster } from './sections.js'
+import { materialDir } from './course.js'
 
 function clean(value,n) { return String(value ?? '').trim().slice(0,n) }
 function overview(section,user) {
@@ -99,6 +102,40 @@ export function sectionRouter({auth,adminOnly,cancelExports}) {
         audit(req.user.id,old?'sections.transferred':'sections.enrolled',uid,{sectionId:target.id,from:old?.id})
       }
     }))
+    res.json({ok:true})
+  })
+  router.post('/sections/:id/copy',...staff,(req,res)=>{
+    const s=sectionFor(req.user,req.params.id)
+    const row=db.prepare('SELECT * FROM course_lessons WHERE section_id=? AND id=?').get(s.id,Number(req.body.lessonId))
+    check(row,'课次不存在',404)
+    const {targets,publish}=req.body
+    check(Array.isArray(targets) && targets.length && new Set(targets.map(t=>Number(t.id))).size===targets.length,'请选择目标班级',400)
+    const created=[]
+    try {
+      transaction(()=>{
+        if (req.body.publishSource) {
+          check(!s.archived && publish)
+          db.prepare('UPDATE course_lessons SET published=1,updated_at=? WHERE id=?').run(now(),row.id)
+        }
+        for (const target of targets) {
+          const dest=sectionFor(req.user,target.id,true)
+          check(dest.id!==s.id,'请选择其他班级',400)
+          check(target.deadline==null || Number.isSafeInteger(target.deadline),'无效截止时间',400)
+          const id=Number(db.prepare(`INSERT INTO course_lessons(section_id,position,title,lesson_date,description,assignment_instructions,
+            courseware_path,assignment_path,deadline_at,published,max_bytes,max_files,ignored_names,late_hours,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,'','',?,?,?,?,?,?,?,?)`).run(dest.id,row.position,row.title,row.lesson_date,row.description,row.assignment_instructions,
+              target.deadline,Number(!!publish),row.max_bytes,row.max_files,row.ignored_names,row.late_hours,now(),now()).lastInsertRowid)
+          setLessonPaths(dest.id,id)
+          for (const item of db.prepare('SELECT * FROM lesson_materials WHERE lesson_id=? ORDER BY id').all(row.id)) {
+            const name=randomUUID()
+            fs.copyFileSync(path.join(materialDir,item.stored_name),path.join(materialDir,name))
+            created.push(path.join(materialDir,name))
+            db.prepare('INSERT INTO lesson_materials(lesson_id,filename,stored_name,size,created_by,created_at) VALUES(?,?,?,?,?,?)').run(id,item.filename,name,item.size,req.user.id,now())
+          }
+          audit(req.user.id,'sections.copied',null,{sectionId:dest.id,lessonId:id,source:row.id})
+        }
+      })
+    } catch (e) { for (const file of created) fs.rmSync(file,{force:true}); throw e }
     res.json({ok:true})
   })
   return router

@@ -44,6 +44,24 @@ let relayExportDisposed = false
 const platformAdmin=inject('admin'), active=inject('active'), groups=inject('groups')
 const canAudit = computed(()=>platformAdmin.value && !demo.value && !archived.value)
 const relayExportStorageKey = 'course-submission-export:'+active.value.id
+const copying=ref(null)
+function copyLesson(row) {
+  const date=row.deadlineAt?new Date(row.deadlineAt-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):''
+  copying.value={lessonId:row.id,title:row.title,publish:false,publishSource:!row.published&&!archived.value,
+    options:groups.value.filter(g=>g.id!==active.value.id && !g.archived).map(g=>({id:g.id,label:g.term+' · '+g.name,date,checked:false}))}
+}
+async function saveCopies(){
+  const {lessonId,publish,publishSource,options}=copying.value
+  const targets=options.filter(g=>g.checked).map(g=>({id:g.id,deadline:g.date?new Date(g.date).getTime():null}))
+  if(!targets.length) return emit('notify','请选择目标班级','error')
+  busy.value=true
+  try {
+    await api('/lab-api/sections/'+active.value.id+'/copy',{method:'POST',body:{lessonId,targets,publish,publishSource:publish && publishSource}})
+    copying.value=null
+    await load()
+    emit('notify',publish?'已分别发布课次':'已复制为独立草稿')
+  } catch(e){emit('notify',e.message,'error')} finally {busy.value=false}
+}
 
 function rememberRelayExport() {
   try {
@@ -595,6 +613,16 @@ onUnmounted(() => { relayExportDisposed = true; clearRelayExportTimer(); window.
 
 <template>
   <main class="dashboard course-admin">
+    <div v-if="copying" class="modal-backdrop">
+      <form class="modal-card class-form" @submit.prevent="saveCopies">
+        <h2>复制与多班发布</h2><strong>{{copying.title}}</strong>
+        <p>各班独立保存课次和课件，学生的作业和评语不会复制。截止时间可以分别修改。</p>
+        <div v-for="o in copying.options" :key="o.id" class="bar"><label class="pick"><input type="checkbox" v-model="o.checked">{{o.label}}</label><input v-model="o.date" type="datetime-local" :aria-label="o.label+'截止时间'"></div>
+        <label class="pick"><input type="checkbox" v-model="copying.publish">直接发布到所选班级（不勾选则保存为草稿）</label>
+        <label v-if="copying.publish && !archived && !lessons.find(l=>l.id===copying.lessonId)?.published" class="pick"><input type="checkbox" v-model="copying.publishSource">同时发布当前班级的原课次</label>
+        <div class="bar"><button type="button" class="button secondary" @click="copying=null">取消</button><button :disabled="busy" class="button primary">{{copying.publish?'确认发布':'复制草稿'}}</button></div>
+      </form>
+    </div>
     <section class="admin-heading">
       <div><p class="eyebrow">COURSE & ASSIGNMENTS</p><h1>课程与作业</h1><p>管理本班课件、作业与反馈。</p></div>
       <button v-if="!archived" class="button primary" @click="editLesson()">＋ 新建课次</button>
@@ -610,7 +638,7 @@ onUnmounted(() => { relayExportDisposed = true; clearRelayExportTimer(); window.
         </form>
         <p v-if="!lessons.length" class="course-empty">还没有课次，请创建第一节课。</p>
         <section v-for="lesson in lessons" :key="lesson.id" class="admin-lesson-card">
-          <header><div><span>第 {{ lesson.position || lesson.id }} 课 · {{ lesson.published ? '学生可见' : '草稿' }}</span><h2>{{ lesson.title }}</h2></div><div class="row-actions"><button v-if="!archived" @click="editLesson(lesson)">编辑</button><button v-if="!archived" @click="togglePublish(lesson)">{{ lesson.published ? '隐藏' : '发布' }}</button><button v-if="!archived" class="danger-text" @click="removeLesson(lesson)">删除</button></div></header>
+          <header><div><span>第 {{ lesson.position || lesson.id }} 课 · {{ lesson.published ? '学生可见' : '草稿' }}</span><h2>{{ lesson.title }}</h2></div><div class="row-actions"><button v-if="groups.some(g=>g.id!==active.id&&!g.archived)" @click="copyLesson(lesson)">复制 / 多班发布</button><button v-if="!archived" @click="editLesson(lesson)">编辑</button><button v-if="!archived" @click="togglePublish(lesson)">{{ lesson.published ? '隐藏' : '发布' }}</button><button v-if="!archived" class="danger-text" @click="removeLesson(lesson)">删除</button></div></header>
           <div class="lesson-meta"><span>课件目录 <code>/workspace/{{ lesson.coursewarePath }}</code></span><span>作业路径 <code>/workspace/{{ lesson.assignmentPath }}</code></span><span>截止 {{ lesson.deadlineAt ? formatTime(lesson.deadlineAt) : '不限' }}</span></div>
           <div class="material-admin">
             <div class="material-manager">
