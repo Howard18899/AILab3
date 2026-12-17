@@ -11,6 +11,7 @@ const students=ref([]),users=ref([]),members=ref([]),exemptions=ref([]),logs=ref
 const selected=ref([]),batch=ref(''),created=ref([]),notice=ref('')
 const teachers=computed(()=>users.value.filter(u=>u.role==='teacher'))
 const available=computed(()=>users.value.filter(u=>u.role==='student'&&!members.value.some(m=>m.user_id===u.id && m.term===group.value?.term)))
+const targets=computed(()=>groups.value.filter(g=>!g.archived && g.term===group.value?.term && g.id!==group.value?.id))
 const filtered=computed(()=>students.value.filter(u=>!u.leftAt && (u.username+u.displayName).toLowerCase().includes(search.value.trim().toLowerCase())))
 const sid=()=>group.value?.id
 async function load(){
@@ -35,6 +36,7 @@ function open(mode,row={}){
   error.value=''
   form.value={...row,disabled:!!row.disabled}
   if(mode==='班级设置') form.value.staff=(row.staff||[]).map(t=>t.id)
+  if(mode==='转班') form.value.target=targets.value[0]?.id
   selected.value=[]
   batch.value=''
   modal.value=mode
@@ -80,6 +82,8 @@ async function submit(){
     case '教师账号': await post('/teachers',f);break
     case '创建学生': return importBatch()
     case '加入已有账号': await post('/'+sid()+'/enroll',{userIds:selected.value});break
+    case '转班': await post('/'+f.target+'/enroll',{userIds:[f.id],from:sid()});break
+    case '安排补交': await post('/'+sid()+'/makeup',{userId:f.user_id,lessonId:f.id,deadline:new Date(f.date).getTime()});break
   }
 }
 </script>
@@ -130,8 +134,14 @@ async function submit(){
       </div>
       <div v-for="u in filtered" :key="u.id" class="person">
         <strong>{{u.displayName}}</strong><span>{{u.username}}</span><span>{{u.team||'未组队'}}</span><span>{{u.disabled?'已停用':'正常'}}</span>
+        <div class="bar" v-if="admin && !group.archived"><button @click="open('转班',u)">转班</button></div>
+        <div class="makeups" v-if="exemptions.some(e=>e.user_id===u.id)">
+          转入前免交任务
+          <button v-for="e in exemptions.filter(e=>e.user_id===u.id)" :key="e.id" :disabled="!!group.archived" @click="open('安排补交',e)">{{e.title}} · 安排补交</button>
+        </div>
       </div>
       <p v-if="!filtered.length" class="muted">没有符合条件的学生。</p>
+      <details v-if="students.some(u=>u.leftAt)"><summary>查看转出记录</summary><p v-for="u in students.filter(u=>u.leftAt)" :key="u.leftAt+':'+u.id">{{u.displayName}} · {{u.username}} · {{formatTime(u.leftAt)}} 转出</p></details>
     </section>
   </template>
   <p v-else class="sheet">{{admin?'请先新建班级或添加教师账号。':'暂未分配班级。'}}</p>
@@ -167,9 +177,16 @@ async function submit(){
         <button type="button" class="button primary" @click="download">下载账号 CSV</button>
       </template>
       <template v-else-if="modal==='加入已有账号'">
-        <p>仅显示 {{group.term}} 尚未分班的学生。</p>
+        <p>仅显示 {{group.term}} 尚未分班的学生。已入班学生请从原班转入。</p>
         <label v-for="u in available" :key="u.id" class="pick"><input type="checkbox" v-model="selected" :value="u.id">{{u.displayName}} · {{u.username}}</label>
       </template>
+      <template v-else-if="modal==='转班'">
+        <p>将 {{form.displayName}} 转出 {{group.name}}，原班提交记录保留。转入前已发布的作业默认免交，教师可另行安排补交。</p>
+        <p v-if="form.team" class="form-error">请先在团队管理中将该同学移出 {{form.team}}。</p>
+        <p v-if="!targets.length">本学期没有其他可转入的教学班。</p>
+        <select required v-model="form.target"><option v-for="g in targets" :key="g.id" :value="g.id">{{g.name}}</option></select>
+      </template>
+      <label v-else-if="modal==='安排补交'">{{form.title}} · 补交截止时间<input type="datetime-local" required v-model="form.date"></label>
       <p v-if="error" class="form-error" role="alert">{{error}}</p>
       <div class="bar"><button type="button" class="button secondary" :disabled="busy" @click="modal=''">关闭</button>
         <button v-if="modal!=='账号已创建'" class="button primary" :disabled="busy || (modal==='转班' && (!!form.team || !form.target)) || (modal==='加入已有账号'&&!selected.length)">{{busy?'正在处理…':'确认保存'}}</button></div>

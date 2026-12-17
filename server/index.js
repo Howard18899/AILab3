@@ -38,7 +38,7 @@ import { removeMember, transaction, withTeamLock } from './teams.js'
 import { teamKeys } from './team-keys.js'
 
 import { sectionRouter } from './section-routes.js'
-import { enroll, sectionFor, teachingOnly, courseScope } from './sections.js'
+import { enroll, sectionFor, teachingOnly, courseScope, teamScope } from './sections.js'
 
 const sessionCookie = 'vibe_session'
 await ensureAdmin()
@@ -349,7 +349,7 @@ app.use('/lab-api', publicResourceRouter({ auth, adminOnly, audit }))
 app.get('/lab-api/mode', (_req,res)=>res.json({demo:false}))
 app.use('/lab-api',sectionRouter({auth,adminOnly}))
 app.use('/lab-api',courseRouter({auth,adminOnly:[teachingOnly,courseScope],readyStudent:[readyStudent,courseScope],audit,scope:courseScope}))
-const teamOptions={auth,adminOnly,readyStudent,audit}
+const teamOptions={auth,adminOnly:teachingOnly,readyStudent,audit,scope:teamScope}
 app.use('/lab-api', teamRouter(teamOptions))
 app.use('/lab-api', teamAssignmentRouter(teamOptions))
 app.use('/lab-api', announcementRouter({ auth, adminOnly, audit }))

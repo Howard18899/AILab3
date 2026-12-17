@@ -90,7 +90,7 @@ function defaultSection(userValue = user.value) {
 
 function restoreSection(userValue) {
   const allowed = userValue.role !== 'student'
-    ? ['course','manage',...(userValue.role==='admin'?['teamwork']:[]),'public-resources',...(userValue.role==='admin'&&!demo.value?['operations']:[])]
+    ? ['course','manage','teamwork','public-resources',...(userValue.role==='admin'&&!demo.value?['operations']:[])]
     : ['workspace','course','public-resources','model-usage',...(userValue.teamworkEnabled?['teamwork']:[])]
   if (!allowed.includes(section.value)) section.value = defaultSection(userValue)
 }
@@ -221,7 +221,7 @@ onMounted(() => {
           <button :class="{active:section==='model-usage'}" @click="navigate('model-usage')">模型与用量</button>
         </template>
         <button :class="{active:section==='course'}" @click="navigate('course')">{{ staff?'课程与作业':'课程资料' }}</button>
-        <button v-if="admin || user.teamworkEnabled" :class="{active:section==='teamwork'}" @click="navigate('teamwork')">{{ staff?'团队管理':'团队协作' }}</button>
+        <button v-if="staff || user.teamworkEnabled" :class="{active:section==='teamwork'}" @click="navigate('teamwork')">{{ staff?'团队管理':'团队协作' }}</button>
         <button :class="{ active: section === 'public-resources' }" @click="openPublicResources">公共素材</button>
       </nav>
       <div class="topbar-user">
@@ -239,7 +239,6 @@ onMounted(() => {
     <AdminDashboard v-else-if="admin && !demo && section==='operations'" @notify="notify" />
     <StudentDashboard v-else-if="!staff && !demo && section==='workspace'" :user="user" @notify="notify" />
     <StudentModelUsage v-else-if="!staff && !demo && section==='model-usage'" @notify="notify" />
-    <Teamwork v-else-if="section==='teamwork' && (admin || user.teamworkEnabled)" :user="user" :admin="admin" @notify="notify" @revoked="teamworkRevoked" />
     <p v-else-if="loadingGroups" class="dashboard">正在加载班级…</p>
     <template v-else>
       <div v-if="active" class="class-strip">
@@ -254,7 +253,8 @@ onMounted(() => {
       <SectionManager v-if="staff && section==='manage'" :key="currentId" @notify="notify" @refresh="refresh" @navigate="navigate"/>
       <div v-else-if="!active" class="dashboard course-empty">{{ admin?'请先到教学班管理创建班级。':'暂无可查看的教学班，请联系管理员分班。' }}</div>
       <div v-else :key="currentId" :class="{'past-class':archived}">
-        <AdminCourse v-if="staff" @notify="notify" />
+        <Teamwork v-if="section==='teamwork' && (staff || user.teamworkEnabled)" :user="user" :admin="staff" @notify="notify" @revoked="teamworkRevoked" />
+        <AdminCourse v-else-if="staff" @notify="notify" />
         <StudentCourse v-else @notify="notify" />
       </div>
     </template>

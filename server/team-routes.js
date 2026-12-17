@@ -7,7 +7,7 @@ import {
 import { teamGit } from './team-git.js'
 import { teamKeys } from './team-keys.js'
 
-export function teamRouter({ auth, adminOnly, readyStudent, audit, git = teamGit, keys = teamKeys }) {
+export function teamRouter({ auth, adminOnly, readyStudent, audit, git = teamGit, keys = teamKeys, scope }) {
   const router = express.Router()
   const student = [auth, readyStudent]
   const admin = [auth, adminOnly]
@@ -22,8 +22,9 @@ export function teamRouter({ auth, adminOnly, readyStudent, audit, git = teamGit
         // Recheck after queued operations, including flag and membership changes.
         const user = findUserById(req.user.id)
         if (!user || user.disabled) throw teamError('请先登录', 401)
+        if (scope) scope(req,user)
         if (adminRoute) {
-          if (user.role !== 'admin') throw teamError('需要管理员权限', 403)
+          if (user.role !== 'admin' && !(scope && user.role==='teacher')) throw teamError('需要管理员权限', 403)
         } else eligible(user.id)
         return handler(req, user)
       })
@@ -33,10 +34,10 @@ export function teamRouter({ auth, adminOnly, readyStudent, audit, git = teamGit
       res.status(error.status || 500).json({ error: error.status ? error.message : '操作未完成，请刷新后重试', code: error.code || 'TEAM_ERROR' })
     }
   }
-  const record = (req, action, details = {}) => audit(req.user.id, `teamwork.${action}`, null, details)
-  const requests = (where, ...params) => db.prepare(`SELECT r.*,u.display_name displayName,u.username,t.name teamName
+  const record = (req, action, details = {}) => audit(req.user.id, `teamwork.${action}`, null, {...details,sectionId:req.section?.id})
+  const requests = (req,where, ...params) => db.prepare(`SELECT r.*,u.display_name displayName,u.username,t.name teamName
     FROM team_requests r JOIN users u ON u.id=r.user_id JOIN teams t ON t.id=r.team_id
-    WHERE ${where} ORDER BY r.created_at DESC LIMIT 200`).all(...params)
+    WHERE t.section_id IS ? AND (${where}) ORDER BY r.created_at DESC LIMIT 200`).all(req.section?.id ?? null,...params)
 
   const ownTeam = user => {
     const membership = member(user.id)
@@ -67,20 +68,20 @@ export function teamRouter({ auth, adminOnly, readyStudent, audit, git = teamGit
     return { ok: true }
   }, true))
 
-  router.get('/teams', ...student, handle(() => ({ teams: db.prepare('SELECT id FROM teams WHERE archived=0 ORDER BY id DESC').all().map(({ id }) => {
+  router.get('/teams', ...student, handle(req => ({ teams: db.prepare('SELECT id FROM teams WHERE archived=0 AND section_id IS ? ORDER BY id DESC').all(req.section?.id ?? null).map(({ id }) => {
     const team = getTeam(id)
     return { id, name: team.name, description: team.description, projectName: team.projectName, memberCount: team.members.length }
   }) })))
-  router.get('/teamwork', ...student, handle((_req, user) => {
-    const membership = member(user.id)
+  router.get('/teamwork', ...student, handle((req, user) => {
+    const membership = db.prepare('SELECT m.* FROM team_members m JOIN teams t ON m.team_id=t.id WHERE t.section_id IS ? AND m.user_id=?').get(req.section?.id ?? null,user.id)
     return {
       team: membership ? { ...getTeam(membership.team_id), modelKey: { enabled: keys.summary(membership.team_id).enabled } } : null,
-      requests: requests('r.user_id=?', user.id),
-      pending: membership?.role === 'captain' ? requests("r.team_id=? AND r.status='pending'", membership.team_id) : []
+      requests: requests(req,'r.user_id=?', user.id),
+      pending: membership?.role === 'captain' ? requests(req,"r.team_id=? AND r.status='pending'", membership.team_id) : []
     }
   }))
   router.post('/teams', ...student, handle((req, user) => {
-    const team = createTeam(user.id, req.body)
+    const team = createTeam(user.id, req.body,req.section?.id ?? null)
     record(req, 'created', { teamId: team.id })
     return { team }
   }))
@@ -172,8 +173,8 @@ export function teamRouter({ auth, adminOnly, readyStudent, audit, git = teamGit
     })
     record(req, 'access_updated', { userIds: ids, enabled: req.body.enabled })
   }, true))
-  router.get('/admin/teams', ...admin, handle(async () => {
-    const teams = db.prepare('SELECT id FROM teams ORDER BY archived,id DESC').all().map(({ id }) => ({ ...getTeam(id), modelKey: keys.summary(id) }))
+  router.get('/admin/teams', ...admin, handle(async (req) => {
+    const teams = db.prepare('SELECT id FROM teams WHERE section_id IS ? ORDER BY archived,id DESC').all(req.section?.id ?? null).map(({ id }) => ({ ...getTeam(id), modelKey: req.user.role==='teacher'?undefined:keys.summary(id) }))
     const enrichedTeams = await Promise.all(teams.map(async (team) => {
       try {
         return { ...team, repositorySummary: await git(team.id, null, 'remote-summary') }
@@ -184,8 +185,9 @@ export function teamRouter({ auth, adminOnly, readyStudent, audit, git = teamGit
     return {
       teams: enrichedTeams,
       students: db.prepare(`SELECT u.id,u.username,u.display_name displayName,u.teamwork_enabled teamworkEnabled,u.disabled,
-        m.team_id teamId FROM users u LEFT JOIN team_members m ON m.user_id=u.id WHERE u.role='student' ORDER BY u.id`).all(),
-      requests: requests('1=1')
+        m.team_id teamId FROM users u LEFT JOIN team_members m ON m.user_id=u.id AND m.team_id IN (SELECT id FROM teams WHERE section_id IS ?)
+        WHERE u.role='student' AND (? IS NULL OR u.id IN (SELECT user_id FROM enrollments WHERE section_id=? AND left_at IS NULL)) ORDER BY u.id`).all(req.section?.id ?? null,req.section?.id ?? null,req.section?.id ?? null),
+      requests: requests(req,'1=1')
     }
   }, true))
   router.patch('/admin/teams/:id', ...admin, handle((req) => {
@@ -197,6 +199,7 @@ export function teamRouter({ auth, adminOnly, readyStudent, audit, git = teamGit
     const teamId = Number(req.params.id)
     const userId = Number(req.body.userId)
     eligible(userId)
+    if (member(userId) && req.section && !db.prepare('SELECT 1 FROM teams WHERE id=? AND section_id=?').get(member(userId).team_id,req.section.id)) throw teamError('学生仍在其他学期的团队中，请先处理旧团队',409)
     if (member(userId)?.team_id === teamId) throw teamError('该学生已经是本队成员', 409)
     if (getTeam(teamId).archived) throw teamError('团队已归档', 409)
     await keys.disableForUser(userId)

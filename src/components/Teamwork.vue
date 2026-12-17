@@ -1,4 +1,6 @@
 <script setup>
+import { inject } from 'vue'
+const demo=inject('demo'),platformAdmin=inject('admin'),archived=inject('archived')
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { api, formatTime } from '../api.js'
 import TeamRepository from './TeamRepository.vue'
@@ -186,10 +188,10 @@ onMounted(refresh)
 
 <template>
   <main class="dashboard teamwork-dashboard" :class="{ 'team-admin-dashboard': admin, 'team-student-dashboard': !admin }">
-    <header class="hero-row"><div><p class="overline">TEAMWORK · {{ admin ? '测试版' : '团队协作' }}</p><h1>{{ admin ? '团队管理' : current?.name || '团队协作' }}</h1><p v-if="!admin && current">{{ current.members.length }} 名成员 · {{ captain ? '你是队长' : '你是团队成员' }}<span v-if="current.projectName && current.projectName !== current.name"> · {{ current.projectName }}</span></p><p v-else>{{ admin ? '查看分组、管理成员与团队成果。' : '找到队友，一起完成项目。你的修改由你决定何时分享。' }}</p></div><button class="button secondary compact" :disabled="busy" @click="refresh">刷新</button></header>
+    <header class="hero-row"><div><p class="overline">TEAMWORK · {{ admin ? '教学管理' : '团队协作' }}</p><h1>{{ admin ? '团队管理' : current?.name || '团队协作' }}</h1><p v-if="!admin && current">{{ current.members.length }} 名成员 · {{ captain ? '你是队长' : '你是团队成员' }}<span v-if="current.projectName && current.projectName !== current.name"> · {{ current.projectName }}</span></p><p v-else>{{ admin ? '查看分组、管理成员与团队成果。' : '找到队友，一起完成项目。你的修改由你决定何时分享。' }}</p></div><button class="button secondary compact" :disabled="busy" @click="refresh">刷新</button></header>
     <p v-if="loading">正在读取团队…</p><p v-if="error && (!admin || !current)" class="form-error" role="alert">{{ error }}</p>
     <div v-if="!admin && current" class="student-team-roster" aria-label="团队成员概览"><span v-for="person in current.members" :key="person.id" :class="{ 'is-captain': person.role === 'captain' }">{{ person.displayName }}<small v-if="person.role === 'captain'">队长</small><small v-if="person.id === user.id">我</small></span></div>
-    <details v-if="admin" class="team-card team-access-settings">
+    <details v-if="platformAdmin && !archived" class="team-card team-access-settings">
       <summary><strong>团队功能开放设置</strong><span>{{ enabledAccounts ? `已开放 ${enabledAccounts} 人` : '所有账号均未开放' }}</span></summary>
       <p>关闭后保留成员与文件，学生无法继续访问团队功能。默认所有账号关闭。</p>
       <input v-model="search" aria-label="搜索学生" placeholder="搜索学生姓名或账号">
@@ -198,7 +200,7 @@ onMounted(refresh)
     </details>
     <section v-if="admin" class="team-card team-directory" aria-label="团队列表">
       <div class="team-directory-toolbar">
-        <div><h2>全部团队</h2><p>{{ activeTeams.length }} 个进行中团队 · {{ memberCount }} 名成员<span v-if="teams.length > activeTeams.length"> · {{ teams.length - activeTeams.length }} 个已归档</span></p></div>
+        <div><h2>本班团队</h2><p>{{ activeTeams.length }} 个进行中团队 · {{ memberCount }} 名成员<span v-if="teams.length > activeTeams.length"> · {{ teams.length - activeTeams.length }} 个已归档</span></p></div>
         <div class="team-directory-filters">
           <input v-model="teamSearch" type="search" aria-label="搜索团队或成员" placeholder="搜索队名、项目或成员">
           <select v-model="teamFilter" aria-label="团队状态"><option value="active">进行中</option><option value="archived">已归档</option><option value="all">全部状态</option></select>
@@ -214,7 +216,7 @@ onMounted(refresh)
           </div>
           <div class="team-directory-members"><span v-for="person in team.members" :key="person.id" :class="{ 'is-captain': person.role === 'captain' }">{{ person.displayName }}<small v-if="person.role === 'captain'">队长</small></span></div>
           <div class="team-directory-status">
-            <small v-if="team.modelKey">团队 Key · {{ team.modelKey.enabled ? '已启用' : '已禁用' }} · 周额度 {{ team.modelKey.weeklyQuota.toLocaleString('zh-CN') }}</small>
+            <small v-if="!demo && team.modelKey">团队 Key · {{ team.modelKey.enabled ? '已启用' : '已禁用' }} · 周额度 {{ team.modelKey.weeklyQuota.toLocaleString('zh-CN') }}</small>
             <span>{{ team.archived ? '已归档 · 只读' : `已开放 ${team.members.filter(person => person.teamworkEnabled && !person.disabled).length}/${team.members.length} 人` }}</span>
             <small :class="{ 'team-repository-error': team.repositoryState === 'error' }">仓库{{ repositoryLabel[team.repositoryState] || '状态未知' }}</small>
             <template v-if="team.repositorySummary?.ready && team.repositorySummary.latest">
@@ -230,7 +232,7 @@ onMounted(refresh)
       <p v-if="visibleTeams.length" class="team-directory-count">显示 {{ visibleTeams.length }} 个团队</p>
     </section>
     <section v-if="!admin && !current && !loading" class="team-card">
-      <div class="team-heading"><h2>寻找你的团队</h2><button class="button primary" :disabled="busy" @click="edit()">创建团队</button></div>
+      <div class="team-heading"><h2>寻找你的团队</h2><button v-if="!archived" class="button primary" :disabled="busy" @click="edit()">创建团队</button></div>
       <label>向队长介绍一下自己（选填）<input v-model="applyMessage" maxlength="500" placeholder="例如：想负责网页设计，希望和大家一起学习"></label>
       <p v-if="!teams.length">还没有团队，可以由你来创建第一个。</p>
       <div class="team-list"><article v-for="team in teams" :key="team.id"><h3>{{ team.name }}</h3><p>{{ team.description || '尚未填写团队介绍' }}</p><p>{{ team.projectName || '项目待讨论' }} · {{ team.memberCount }} 人</p><button class="button secondary compact" :disabled="busy || requests.some(request => request.team_id === team.id && request.status === 'pending')" @click="mutate(`/lab-api/teams/${team.id}/requests`, { message: applyMessage }, 'POST', '申请已提交，请等待队长审核')">{{ requests.some(request => request.team_id === team.id && request.status === 'pending') ? '已申请，等待审核' : '申请加入' }}</button></article></div>
@@ -259,8 +261,8 @@ onMounted(refresh)
       <div v-show="studentTab === 'assignments'" id="team-panel-assignments" role="tabpanel" aria-labelledby="team-tab-assignments" tabindex="0"><TeamAssignments :team="current" :captain="captain" @loaded="assignmentCount = $event" @notify="(...args) => emit('notify', ...args)" /></div>
       <div v-if="teamKeyEnabled && studentTab === 'model-key'" id="team-panel-model-key" role="tabpanel" aria-labelledby="team-tab-model-key" tabindex="0"><TeamModelKey :team="current" @enabled-change="current.modelKey.enabled = $event" @notify="(...args) => emit('notify', ...args)" /></div>
     </div>
-    <TeamModelKey v-if="admin && current" :key="current.id" :team="current" admin @changed="refresh" @notify="(...args) => emit('notify', ...args)" />
-    <section v-if="admin && current" class="team-card">
+    <TeamModelKey v-if="platformAdmin && current && !demo && !archived" :key="current.id" :team="current" admin @changed="refresh" @notify="(...args) => emit('notify', ...args)" />
+    <section v-if="admin && current && !demo" class="team-card">
       <div class="team-heading"><h2>团队远端仓库</h2><button class="button primary" :disabled="busy" @click="browseRemote()">{{ repository ? '刷新远端' : '查看远端成果' }}</button></div><p>这里展示已经分享的版本；学生尚未分享的本地修改不会出现。</p>
       <p v-if="repository && !repository.ready">仓库尚未准备。成员首次准备团队目录后会创建仓库。</p>
       <template v-if="repository?.ready"><label>查看版本<select v-model="revision" :disabled="busy" @change="browseRemote()"><option value="">最新版本（main）</option><option v-for="commit in repository.history" :key="commit.id" :value="commit.id">{{ commit.message }} · {{ commit.author }} · {{ commit.id.slice(0, 8) }}</option></select></label><p>远端版本 <code>{{ repository.head }}</code></p><div class="team-remote-files"><button v-for="file in repository.files" :key="file.path" class="text-button" :disabled="busy" @click="browseRemote(file.path)">{{ file.path }}</button></div><article v-if="remoteFile" class="team-preview"><h3>{{ remoteFile.path }}</h3><p v-if="remoteFile.binary">二进制或较大文件，不能显示文本。</p><pre v-else>{{ remoteFile.text }}</pre></article><details><summary>该版本的提交差异</summary><pre>{{ repository.diff }}</pre></details><div v-for="commit in repository.history" :key="commit.id" class="team-history"><strong>{{ commit.message }}</strong><span>{{ commit.author }} · {{ formatTime(Number(commit.time) * 1000) }} · {{ commit.id.slice(0, 8) }}</span></div></template>

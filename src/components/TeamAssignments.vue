@@ -1,4 +1,7 @@
 <script setup>
+import { inject } from 'vue'
+import { scoped } from '../api.js'
+const archived=inject('archived'),demo=inject('demo')
 import { onMounted, ref, watch } from 'vue'
 import { api, formatTime } from '../api.js'
 
@@ -52,7 +55,7 @@ function upload(row, event) {
   event.target.value = ''
   action(async () => {
     for (const file of files) {
-      const response = await fetch(`${base()}/${row.id}/materials`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file })
+      const response = await fetch(scoped(`${base()}/${row.id}/materials`), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file })
       if (!response.ok) throw new Error((await response.json()).error || '附件上传失败')
     }
     await load()
@@ -123,7 +126,7 @@ watch(() => props.team?.id, () => { confirmation.value = null; assignments.value
 
 <template>
   <section class="team-card team-assignments" :class="{ 'student-team-assignments': !admin }" aria-label="小组作业">
-    <div class="team-heading"><div><h2>小组作业</h2><p>{{ admin ? '按队伍发布要求和资料，收取队长提交的共享 Git 版本。' : '队长统一提交共享版本，全队可查看记录与评语。' }}</p></div><div class="team-actions"><button v-if="admin" class="button primary compact" :disabled="busy" @click="edit()">新建小组作业</button><button class="button secondary compact" :disabled="busy" @click="action(load)">刷新</button></div></div>
+    <div class="team-heading"><div><h2>小组作业</h2><p>{{ admin ? '按本班队伍发布资料，收取队长提交的共享版本。' : '队长统一提交共享版本，全队可查看记录与评语。' }}</p></div><div class="team-actions"><button v-if="admin" class="button primary compact" :disabled="busy" @click="edit()">新建小组作业</button><button class="button secondary compact" :disabled="busy" @click="action(load)">刷新</button></div></div>
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
     <p v-if="admin" class="muted">资料目录：<code>/workspace/course/group-work/materials/&lt;作业ID&gt;</code> · 协作目录：<code>/workspace/course/group-work/homework</code></p>
     <p v-if="!assignments.length">暂无{{ admin ? '' : '已发布的' }}小组作业。</p>
@@ -143,21 +146,21 @@ watch(() => props.team?.id, () => { confirmation.value = null; assignments.value
       <component :is="admin ? 'div' : 'details'" class="assignment-requirements">
       <summary v-if="!admin">作业要求与资料<span v-if="row.materials.length"> · {{ row.materials.length }} 个附件</span></summary>
       <p class="team-prose">{{ row.instructions || '请按老师要求完成团队项目。' }}</p>
-      <p><code>/workspace/course/group-work/materials/{{ row.id }}</code></p>
-      <div v-for="file in row.materials" :key="file.id" class="team-file-row"><a :href="`${base()}/${row.id}/materials/${file.id}/download`">{{ file.filename }}</a><button v-if="admin" class="text-button" :disabled="busy" @click="removeMaterial(row, file)">删除</button></div>
+      <p v-if="!demo"><code>/workspace/course/group-work/materials/{{ row.id }}</code></p>
+      <div v-for="file in row.materials" :key="file.id" class="team-file-row"><a :href="scoped(`${base()}/${row.id}/materials/${file.id}/download`)">{{ file.filename }}</a><button v-if="admin" class="text-button" :disabled="busy" @click="removeMaterial(row, file)">删除</button></div>
       <button v-if="!admin" class="button secondary compact" :disabled="busy" @click="copy(row)">覆盖保存最新资料到工作区</button>
       </component>
       <div class="team-actions" v-if="admin">
         <label class="button secondary compact">上传附件<input type="file" multiple :disabled="busy" @change="upload(row, $event)"></label>
         <button class="button primary compact" :disabled="busy || !row.published" @click="distribute(row)">发放给队员</button>
-        <a class="button secondary compact" :href="`${base()}/${row.id}/download`">下载各队最新提交 ZIP</a>
+        <a class="button secondary compact" :href="scoped(`${base()}/${row.id}/download`)">下载各队最新提交 ZIP</a>
       </div>
       <div v-if="distribution[row.id]" class="assignment-results" aria-live="polite"><p v-for="item in distribution[row.id]" :key="item.id">{{ item.name }}：{{ item.ok ? '已发放' : item.error }}</p><button v-if="distribution[row.id].some(item => !item.ok)" class="button secondary compact" :disabled="busy" @click="distribute(row, true)">重试失败成员</button><p v-if="!distribution[row.id].length">没有可发放的当前成员。</p></div>
       <template v-if="!admin">
         <div v-if="captain" class="assignment-submit"><label>提交备注<input v-model="notes[row.id]" maxlength="500" placeholder="选填，最多 500 字"></label><button class="button primary" :disabled="busy" @click="submit(row)">提交团队作业</button></div>
         <p v-else class="muted">由队长提交；全队均可查看提交记录与评语。</p>
         <p v-if="!row.submissions.length">本队尚未提交。</p>
-        <div v-for="item in row.submissions.slice(0, expandedHistory[row.id] ? undefined : 1)" :key="item.id" class="team-history"><a :href="`${base()}/${row.id}/submissions/${item.id}/download`">v{{ item.version }} · {{ item.commit_sha.slice(0, 8) }} · 下载快照</a><span>{{ item.submitter_name }} · {{ formatTime(item.created_at) }}{{ item.late ? ' · 晚交' : '' }}</span><p v-if="item.note">提交备注：{{ item.note }}</p><p v-if="item.admin_note" class="team-prose">教师评语：{{ item.admin_note }}</p></div>
+        <div v-for="item in row.submissions.slice(0, expandedHistory[row.id] ? undefined : 1)" :key="item.id" class="team-history"><a :href="scoped(`${base()}/${row.id}/submissions/${item.id}/download`)">v{{ item.version }} · {{ item.commit_sha.slice(0, 8) }} · 下载快照</a><span>{{ item.submitter_name }} · {{ formatTime(item.created_at) }}{{ item.late ? ' · 晚交' : '' }}</span><p v-if="item.note">提交备注：{{ item.note }}</p><p v-if="item.admin_note" class="team-prose">教师评语：{{ item.admin_note }}</p></div>
         <button v-if="row.submissions.length > 1" class="text-button assignment-history-toggle" :aria-expanded="Boolean(expandedHistory[row.id])" @click="expandedHistory[row.id] = !expandedHistory[row.id]">{{ expandedHistory[row.id] ? '收起历史提交' : `展开其余 ${row.submissions.length - 1} 次提交` }}</button>
       </template>
       <details v-else class="assignment-targets" aria-label="各队提交情况">
@@ -175,7 +178,7 @@ watch(() => props.team?.id, () => { confirmation.value = null; assignments.value
           <button class="text-button assignment-target-settings" :disabled="busy" @click="editDeadline(row, target)">截止与晚交设置</button>
           <div v-if="target.submissions.length" v-show="expandedTargets[`${row.id}-${target.team_id}`]" :id="`target-history-${row.id}-${target.team_id}`" class="assignment-target-history">
             <div v-for="item in target.submissions" :key="item.id" class="team-history">
-              <div class="assignment-submission-meta"><a :href="`${base()}/${row.id}/submissions/${item.id}/download`">v{{ item.version }} · {{ item.commit_sha.slice(0, 8) }} · 下载</a><span>{{ item.submitter_name }} · {{ formatTime(item.created_at) }}{{ item.late ? ' · 晚交' : '' }}</span><button class="text-button" :disabled="busy" @click="review = { ...item }">{{ item.admin_note ? '修改评语' : '添加评语' }}</button></div>
+              <div class="assignment-submission-meta"><a :href="scoped(`${base()}/${row.id}/submissions/${item.id}/download`)">v{{ item.version }} · {{ item.commit_sha.slice(0, 8) }} · 下载</a><span>{{ item.submitter_name }} · {{ formatTime(item.created_at) }}{{ item.late ? ' · 晚交' : '' }}</span><button class="text-button" :disabled="busy" @click="review = { ...item }">{{ item.admin_note ? '修改评语' : '添加评语' }}</button></div>
               <p v-if="item.note">提交备注：{{ item.note }}</p><p v-if="item.admin_note" class="team-prose">教师评语：{{ item.admin_note }}</p>
             </div>
           </div>

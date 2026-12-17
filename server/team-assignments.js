@@ -64,7 +64,7 @@ function checkDeadline(row) {
   return late
 }
 
-export function teamAssignmentRouter({ auth, adminOnly, readyStudent, audit, git = teamGit }) {
+export function teamAssignmentRouter({ auth, adminOnly, readyStudent, audit, git = teamGit, scope }) {
   const router = express.Router()
   const admin = [auth, adminOnly]
   const student = [auth, readyStudent]
@@ -73,8 +73,9 @@ export function teamAssignmentRouter({ auth, adminOnly, readyStudent, audit, git
       const result = await withTeamLock(async () => {
         const user = findUserById(req.user.id)
         if (!user || user.disabled) throw teamError('请先登录', 401)
+        if (scope) scope(req,user)
         if (isAdmin) {
-          if (user.role !== 'admin') throw teamError('需要管理员权限', 403)
+          if (user.role !== 'admin' && !(scope && user.role==='teacher')) throw teamError('需要管理员权限', 403)
         } else requireTeam(user.id, req.params.teamId, captain)
         return handler(req, res, user)
       })
@@ -85,7 +86,7 @@ export function teamAssignmentRouter({ auth, adminOnly, readyStudent, audit, git
       if (!res.headersSent) res.status(error.status || 500).json({ error: error.status ? error.message : '小组作业操作失败，请重试', code: error.code || 'TEAM_ASSIGNMENT_ERROR' })
     }
   }
-  const record = (req, action, details) => audit(req.user.id, `team_assignment.${action}`, null, details)
+  const record = (req, action, details) => audit(req.user.id, `team_assignment.${action}`, null, {...details,sectionId:req.section?.id})
   const download = (res, file, name, cleanup = false) => new Promise((resolve, reject) => {
     res.download(file, name, error => {
       if (cleanup) fs.rmSync(file, { force: true })
@@ -104,9 +105,9 @@ export function teamAssignmentRouter({ auth, adminOnly, readyStudent, audit, git
   function getTeamForUser(id) {
     return db.prepare('SELECT team_id FROM team_members WHERE user_id=?').get(id).team_id
   }
-  router.get('/admin/team-assignments', ...admin, handle(() => ({
-    assignments: db.prepare('SELECT * FROM team_assignments ORDER BY id DESC').all().map(row => view(row)),
-    teams: db.prepare('SELECT id,name,archived FROM teams ORDER BY archived,id').all()
+  router.get('/admin/team-assignments', ...admin, handle(req => ({
+    assignments: db.prepare('SELECT * FROM team_assignments WHERE section_id IS ? ORDER BY id DESC').all(req.section?.id ?? null).map(row => view(row)),
+    teams: db.prepare('SELECT id,name,archived FROM teams WHERE section_id IS ? ORDER BY archived,id').all(req.section?.id ?? null)
   }), true))
   for (const method of ['post', 'patch']) {
     router[method](`/admin/team-assignments${method === 'patch' ? '/:id' : ''}`, ...admin, handle(req => {
@@ -116,19 +117,20 @@ export function teamAssignmentRouter({ auth, adminOnly, readyStudent, audit, git
       const instructions = String(body.instructions ?? existing?.instructions ?? '')
       if (!title || title.length > 120 || instructions.length > 10000 || typeof body.published !== 'boolean') throw teamError('请填写标题、作业要求和发布状态')
       const ids = body.allTeams === true
-        ? [...new Set([...db.prepare('SELECT id FROM teams WHERE archived=0').all().map(row => row.id),
+        ? [...new Set([...db.prepare('SELECT id FROM teams WHERE archived=0 AND section_id IS ?').all(req.section?.id ?? null).map(row => row.id),
           ...(existing ? db.prepare('SELECT x.team_id FROM team_assignment_targets x JOIN teams t ON t.id=x.team_id WHERE x.assignment_id=? AND t.archived=1').all(existing.id).map(row => row.team_id) : [])])]
         : [...new Set(Array.isArray(body.teamIds) ? body.teamIds : [])]
       if (!ids.length || ids.some(id => !Number.isSafeInteger(id))) throw teamError('请选择目标队伍')
       for (const id of ids) {
+        if (!db.prepare('SELECT 1 FROM teams WHERE id=? AND section_id IS ?').get(id,req.section?.id ?? null)) throw teamError('只能选择本班团队',403)
         const team = getTeam(id)
         if (team.archived && !db.prepare('SELECT 1 FROM team_assignment_targets WHERE assignment_id=? AND team_id=?').get(existing?.id || 0, id)) throw teamError('不能向归档队伍发布新作业')
       }
       const due = deadline(body.deadlineAt)
       const id = transaction(() => {
         const stamp = now()
-        const id = existing?.id || Number(db.prepare('INSERT INTO team_assignments(title,instructions,published,all_teams,deadline_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?)')
-          .run(title, instructions, Number(body.published), Number(body.allTeams === true && !body.published), due, stamp, stamp).lastInsertRowid)
+        const id = existing?.id || Number(db.prepare('INSERT INTO team_assignments(title,instructions,published,all_teams,deadline_at,created_at,updated_at,section_id) VALUES (?,?,?,?,?,?,?,?)')
+          .run(title, instructions, Number(body.published), Number(body.allTeams === true && !body.published), due,stamp,stamp,req.section?.id ?? null).lastInsertRowid)
         if (existing) {
           const old = db.prepare('SELECT team_id FROM team_assignment_targets WHERE assignment_id=?').all(id)
           for (const item of old) {

@@ -95,13 +95,34 @@ export function sectionRouter({auth,adminOnly,cancelExports}) {
     check(Array.isArray(userIds) && userIds.length && userIds.every(Number.isSafeInteger),'请选择要分班的学生',400)
     await withTeamLock(()=>transaction(()=>{
       const target=sectionFor(req.user,req.params.id,true)
-      check(!from,'本阶段仅支持新入班',400)
-      const old=null
+      const old=from && sectionFor(req.user,from,true)
+      if (old) check(old.id!==target.id && old.term===target.term,'请在同一学期选择不同的班级',400)
       for (const uid of new Set(userIds)) {
+        if (old) {
+          check(enrolled(old.id,uid))
+          check(!member(uid),'请先在团队管理中处理该学生的原团队关系',409)
+          db.prepare('UPDATE enrollments SET left_at=? WHERE user_id=? AND section_id=? AND left_at IS NULL').run(now(),uid,old.id)
+          db.prepare(`UPDATE team_requests SET status='closed',reviewed_at=? WHERE user_id=? AND status='pending'
+            AND team_id IN (SELECT id FROM teams WHERE section_id=?)`).run(now(),uid,old.id)
+          db.prepare(`UPDATE assignment_extension_requests SET status='withdrawn' WHERE user_id=? AND status='pending'
+            AND lesson_id IN (SELECT id FROM course_lessons WHERE section_id=?)`).run(uid,old.id)
+        }
         enroll(target.id,uid,!!old)
         audit(req.user.id,old?'sections.transferred':'sections.enrolled',uid,{sectionId:target.id,from:old?.id})
       }
     }))
+    res.json({ok:true})
+  })
+  router.post('/sections/:id/makeup',...staff,(req,res)=>{
+    const s=sectionFor(req.user,req.params.id,true)
+    const {userId,lessonId,deadline}=req.body
+    check(enrolled(s.id,userId) && db.prepare('SELECT 1 FROM course_lessons WHERE section_id=? AND id=?').get(s.id,lessonId))
+    check(Number.isSafeInteger(deadline) && deadline>now(),'请选择未来的补交截止时间',400)
+    transaction(()=>{
+      check(db.prepare('DELETE FROM lesson_exemptions WHERE user_id=? AND lesson_id=?').run(userId,lessonId).changes,'该任务无需补交',409)
+      db.prepare('INSERT OR REPLACE INTO assignment_deadline_overrides VALUES(?,?,?,?,?)').run(lessonId,userId,deadline,req.user.id,now())
+      audit(req.user.id,'sections.makeup',userId,{sectionId:s.id,lessonId,deadline})
+    })
     res.json({ok:true})
   })
   router.post('/sections/:id/copy',...staff,(req,res)=>{

@@ -67,13 +67,13 @@ export function fields(body) {
   return result
 }
 
-export function createTeam(userId, body) {
+export function createTeam(userId, body, sectionId=null) {
   eligible(userId)
   const data = fields(body)
   return transaction(() => {
     if (member(userId)) throw teamError('请先退出当前团队', 409)
-    const id = Number(db.prepare(`INSERT INTO teams (name,description,project_name,project_description,created_at)
-      VALUES (?,?,?,?,?)`).run(data.name, data.description, data.projectName, data.projectDescription, now()).lastInsertRowid)
+    const id = Number(db.prepare(`INSERT INTO teams (name,description,project_name,project_description,created_at,section_id)
+      VALUES (?,?,?,?,?,?)`).run(data.name, data.description, data.projectName, data.projectDescription, now(),sectionId).lastInsertRowid)
     addMember(id, userId, 'captain')
     return getTeam(id)
   })
@@ -92,6 +92,8 @@ export function editTeam(id, body) {
 export function addMember(teamId, userId, role = 'member') {
   eligible(userId)
   if (getTeam(teamId).archived) throw teamError('团队已归档', 409)
+  const {section_id} = db.prepare('SELECT section_id FROM teams WHERE id=?').get(teamId)
+  if (section_id && !db.prepare('SELECT 1 FROM enrollments WHERE user_id=? AND section_id=? AND left_at IS NULL').get(userId,section_id)) throw teamError('仅允许本班学生加入团队',403)
   if (member(userId)) throw teamError('该学生已经加入其他团队', 409)
   db.prepare('INSERT INTO team_members (team_id,user_id,role,joined_at) VALUES (?,?,?,?)').run(teamId, userId, role, now())
   db.prepare("UPDATE team_requests SET status='closed',reviewed_at=? WHERE user_id=? AND status='pending'").run(now(), userId)
