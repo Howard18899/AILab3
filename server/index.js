@@ -39,11 +39,12 @@ import { teamKeys } from './team-keys.js'
 
 import { sectionRouter } from './section-routes.js'
 import { courseScope, teachingOnly, enroll, sectionFor, teamScope } from './sections.js'
-import { demoRouter, seedDemo, demoGit } from './demo.js'
+import { demoRouter, initializeDemo, demoGit } from './demo.js'
 
-const sessionCookie = config.demo ? 'ailab_demo_session' : 'vibe_session'
+// Cookies on 127.0.0.1 are shared across ports, so each mode needs a distinct name.
+const sessionCookie = config.blankDemo ? 'ailab_blank_session' : config.demo ? 'ailab_demo_session' : 'vibe_session'
 await ensureAdmin()
-if (config.demo) await seedDemo()
+if (config.demo) await initializeDemo()
 cleanupSessions()
 
 const app = express()
@@ -103,6 +104,7 @@ function auth(req, res, next) {
 
 function adminOnly(req, res, next) {
   if (req.user.role !== 'admin') return res.status(403).json({ error: '需要管理员权限' })
+  if (req.user.must_change_password) return res.status(403).json({ error: '请先修改初始密码' })
   next()
 }
 
@@ -352,7 +354,11 @@ function sameOrigin(req, res, next) {
 
 app.use('/lab-api', sameOrigin)
 app.use('/lab-api', publicResourceRouter({ auth, adminOnly, audit }))
-app.get('/lab-api/mode', (_req,res)=>res.json({demo:config.demo}))
+app.get('/lab-api/mode', (_req,res)=>res.json({
+  demo: config.demo,
+  blankDemo: config.blankDemo,
+  initialSetup: config.blankDemo && Boolean(findUserByUsername(config.adminUsername)?.must_change_password)
+}))
 app.use('/lab-api',sectionRouter({auth,adminOnly,cancelExports:cancelSectionExports}))
 app.use('/lab-api',courseRouter({auth,adminOnly:[teachingOnly,courseScope],readyStudent:[readyStudent,courseScope],audit,scope:courseScope}))
 const teamOptions={auth,adminOnly:teachingOnly,readyStudent,audit,scope:teamScope,...(config.demo ? {git:demoGit}: {})}
@@ -404,6 +410,9 @@ app.post('/lab-api/auth/change-password', auth, async (req, res) => {
   const newPassword = String(req.body?.newPassword ?? '')
   if (newPassword.length < 8 || newPassword.length > 128) {
     return res.status(400).json({ error: '新密码需为 8–128 个字符' })
+  }
+  if (config.blankDemo && req.user.must_change_password && await verifyPassword(newPassword, req.user.password_hash)) {
+    return res.status(400).json({ error: '新密码不能与初始密码相同' })
   }
   const passwordHash = await hashPassword(newPassword)
   db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?')
@@ -1403,7 +1412,10 @@ if (!config.demo) processDueQuotaRequests()
 
 server.listen(config.port, config.host, async () => {
   if (config.demo) {
-    console.log('[demo] 本地演示已就绪 http://127.0.0.1:'+server.address().port)
+    const mode = config.blankDemo ? '空白演示' : '本地演示'
+    console.log('[demo] '+mode+'已就绪 http://127.0.0.1:'+server.address().port)
+    if (config.blankDemo && findUserByUsername(config.adminUsername)?.must_change_password)
+      console.log('首次登录请使用 admin，初始密码见 '+path.join(config.dataDir, 'bootstrap-admin.txt'))
     return
   }
   startCourseExportMaintenance()

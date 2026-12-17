@@ -16,11 +16,20 @@ function put(file,text) {
   fs.mkdirSync(path.dirname(file),{recursive:true})
   fs.writeFileSync(file,text)
 }
-export async function seedDemo() {
+export async function initializeDemo() {
   check(config.demo)
   db.exec('CREATE TABLE IF NOT EXISTS demo_usage(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,weekly INTEGER NOT NULL,used INTEGER NOT NULL)')
-  if (db.prepare("SELECT 1 FROM platform_settings WHERE key='SAMPLE_READY'").get()) return
-  const hash=await hashPassword('Demo2027!')
+  const ready = db.prepare("SELECT key FROM platform_settings WHERE key IN ('SAMPLE_READY','BLANK_DEMO_READY') AND value='1'").all()
+  if (ready.length) {
+    check(ready.length === 1 && ready[0].key === config.demoMarker, '演示数据与运行模式不匹配')
+    return
+  }
+  const markReady = db.prepare("INSERT INTO platform_settings(key,value,updated_at) VALUES(?,'1',?)")
+  if (config.blankDemo) {
+    markReady.run(config.demoMarker, now())
+    return
+  }
+  const hash=await hashPassword(config.adminPassword)
   const base=now()
   updateCourseSettings({COURSE_NAME:'Vibe Coding · 智能编程实践',COURSE_LATE_ENABLED:'1',COURSE_LATE_HOURS:'24'})
   transaction(()=>{
@@ -85,7 +94,7 @@ export async function seedDemo() {
         VALUES('校园生活工具原型','小组协作完成一个可交互的网页原型，由队长提交。',1,0,?,?,?,?)`).run(base+10*day,base-day,base-day,sid).lastInsertRowid)
       db.prepare('INSERT INTO team_assignment_targets(assignment_id,team_id) SELECT ?,id FROM teams WHERE section_id=?').run(assignment,sid)
     }
-    db.prepare("INSERT INTO platform_settings(key,value,updated_at) VALUES('SAMPLE_READY','1',?)").run(base)
+    markReady.run(config.demoMarker, base)
   })
 }
 

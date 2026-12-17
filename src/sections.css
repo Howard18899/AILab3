@@ -1,4 +1,11 @@
 .sample-login { background:#f4f3eb; border:1px solid var(--line); padding:14px; border-radius:14px; font-size:12px }
+.first-login { background:#eef2dc; border-left:3px solid #789342; padding:12px 14px; font-size:13px; line-height:1.6; overflow-wrap:anywhere }
+.first-login p { margin:4px 0; color:#4d5540 }
+.first-login code { font-size:12px; color:#354324; user-select:all }
+.first-class ol { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:20px; margin:24px 0; padding:0; list-style:none; counter-reset:step }
+.first-class li { counter-increment:step; display:grid; grid-template-columns:auto 1fr; gap:6px 12px; align-content:start }
+.first-class li::before { content:counter(step,decimal-leading-zero); grid-row:1/3; color:#48602a; background:#edf2d7; padding:7px 10px; border-radius:10px; font-size:14px; font-weight:700; align-self:start }
+.first-class p { margin:0; color:#606557; font-size:14px; line-height:1.65 }
 .sample-login div,.bar,.switch-tabs,.class-strip,.school-head {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .sample-login div {gap:6px;margin-top:10px}
 .sample-login button,.bar button:not(.button),.person>button,.makeups button,.local-entry button {padding:7px 11px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;font-size:13px;font-weight:600}

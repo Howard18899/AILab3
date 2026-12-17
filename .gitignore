@@ -10,4 +10,6 @@ __pycache__/
 
 demo-data/
 demo-backups/
+blank-demo-data/
+blank-demo-backups/
 section-test-*/

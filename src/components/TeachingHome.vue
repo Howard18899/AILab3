@@ -16,7 +16,7 @@ function rate(g){return g.expected?Math.round(100*g.done/g.expected):0}
 <main class="dashboard school">
   <div class="school-head">
     <div><p class="eyebrow">TEACHING OVERVIEW</p><h1>教学概览</h1></div>
-    <div class="bar">
+    <div v-if="!admin || groups.length" class="bar">
       <select v-model="term" aria-label="学期"><option value="">全部学期</option><option v-for="t in terms" :key="t">{{t}}</option></select>
       <button class="button secondary compact" @click="emit('refresh')">刷新</button>
       <button class="button primary compact" @click="emit('navigate','manage')">{{admin?'管理教学班':'查看成员'}}</button>
@@ -28,7 +28,16 @@ function rate(g){return g.expected?Math.round(100*g.done/g.expected):0}
     <div><span>待审批延期</span><strong>{{total('pending')}}</strong></div>
     <div><span>待评阅作业</span><strong>{{total('reviews')}}</strong></div>
   </div>
-  <div class="school-columns">
+  <section v-if="admin && !groups.length" class="sheet first-class">
+    <h2>建立第一个教学班</h2>
+    <ol>
+      <li><strong>创建教师账号</strong><p>填写教师姓名、登录账号和初始密码。</p></li>
+      <li><strong>新建班级</strong><p>填写学期与上课安排，勾选一位或多位任课教师。</p></li>
+      <li><strong>添加学生</strong><p>在班级中创建学生账号，支持粘贴名单或导入 CSV。</p></li>
+    </ol>
+    <button class="button primary" @click="emit('navigate','manage')">进入教学班管理 →</button>
+  </section>
+  <div v-else class="school-columns">
     <section>
       <div class="school-head"><h2>{{admin?'全部教学班':'我的教学班'}}</h2>
         <div class="switch-tabs"><button :class="{on:!history}" @click="history=false">教学中</button><button :class="{on:history}" @click="history=true">已归档</button></div>

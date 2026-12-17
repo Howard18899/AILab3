@@ -1,5 +1,6 @@
 import dotenv from 'dotenv'
 const demo = process.argv.includes('--demo')
+const blankDemo = demo && process.argv.includes('--blank')
 if (!demo) dotenv.config({ quiet: true, path:process.env.DOTENV_CONFIG_PATH || '.env' })
 import path from 'node:path'
 
@@ -38,8 +39,10 @@ if (!imageVersionCatalog.some((entry) => entry.id === defaultStudentImageVersion
 
 export const config = {
   demo,
+  blankDemo,
+  demoMarker: blankDemo ? 'BLANK_DEMO_READY' : 'SAMPLE_READY',
   host: demo ? '127.0.0.1' : process.env.HOST || '127.0.0.1',
-  port: demo ? 6768 : integer(process.env.PORT, 6767),
+  port: demo ? (blankDemo ? 6769 : 6768) : integer(process.env.PORT, 6767),
   publicOrigin: demo ? '' : process.env.PUBLIC_ORIGIN || '',
   wecomWebhookUrl: demo ? '' : process.env.WECOM_WEBHOOK_URL?.trim() || '',
   iaaaAppId: process.env.IAAA_APP_ID || '',
@@ -47,9 +50,9 @@ export const config = {
   iaaaCallbackUrl: process.env.IAAA_CALLBACK_URL || '',
   // Only trust a local reverse proxy, which must overwrite forwarded client headers.
   trustProxy: process.env.TRUST_PROXY || 'loopback',
-  dataDir: path.resolve(demo ? './demo-data' : process.env.DATA_DIR || './data'),
+  dataDir: path.resolve(demo ? (blankDemo ? 'blank-demo-data' : 'demo-data') : process.env.DATA_DIR || './data'),
   adminUsername: demo ? 'admin' : process.env.ADMIN_USERNAME || 'admin',
-  adminPassword: demo ? 'Demo2027!' : process.env.ADMIN_PASSWORD || '',
+  adminPassword: demo ? (blankDemo ? '' : 'Demo2027!') : process.env.ADMIN_PASSWORD || '',
   teamworkGitImage: process.env.TEAMWORK_GIT_IMAGE || 'vibe-teamwork-git:2',
   dockerImage,
   dockerCanaryImage,
@@ -86,6 +89,8 @@ export const config = {
   tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY || '',
   sessionDays: 7
 }
-if (!demo && config.dataDir.toLowerCase() === path.resolve('./demo-data').toLowerCase()) {
-  throw new Error('demo-data 只用于本地演示，请设置独立的正式数据目录')
+if (!demo) {
+  const reserved = ['demo-data', 'demo-backups', 'blank-demo-data', 'blank-demo-backups']
+  const firstDir = path.relative(process.cwd(), config.dataDir).split(path.sep)[0].toLowerCase()
+  if (reserved.includes(firstDir)) throw new Error('演示数据与备份只用于本机演示，请设置独立的正式数据目录')
 }

@@ -55,7 +55,7 @@ async function send(action,success='已保存'){
   try {
     const newId=await action()
     if(modal.value===before) modal.value=''
-    emit('refresh',typeof newId==='number'?newId:undefined)
+    if (before!=='教师账号' || groups.value.length) emit('refresh',typeof newId==='number'?newId:undefined)
     await load()
     emit('notify',success)
   } catch(e){
@@ -168,7 +168,14 @@ function removeStudent(){
       <details v-if="students.some(u=>u.leftAt)"><summary>查看转出记录</summary><p v-for="u in students.filter(u=>u.leftAt)" :key="u.leftAt+':'+u.id">{{u.displayName}} · {{u.username}} · {{formatTime(u.leftAt)}} 转出</p></details>
     </section>
   </template>
-  <p v-else class="sheet">{{admin?'请先新建班级或添加教师账号。':'暂未分配班级。'}}</p>
+  <section v-else-if="admin && !loading" class="sheet">
+    <h2>{{teachers.length ? '为任课教师创建班级' : '创建第一位任课教师'}}</h2>
+    <p v-if="teachers.length">已有 {{teachers.length}} 位教师。新建班级时可勾选任课教师，之后就能为本班创建学生账号。</p>
+    <p v-else>教师可以负责多个班级。你也可以先建班，在「班级设置」中补充任课教师。</p>
+    <button v-if="!teachers.length" class="button primary compact" @click="open('教师账号')">＋ 新建教师</button>
+    <button v-else class="button secondary compact" @click="tab='teachers'">查看教师账号</button>
+  </section>
+  <p v-else-if="!admin" class="sheet">暂未分配班级。</p>
   <div v-if="modal" class="modal-backdrop">
     <form role="dialog" :aria-label="modal" class="modal-card class-form" @submit.prevent="send(submit)">
       <button class="modal-close" type="button" :disabled="busy" @click="modal=''">×</button>

@@ -17,6 +17,8 @@ import LocalFiles from './components/LocalFiles.vue'
 import './sections.css'
 
 const demo = ref(false)
+const blankDemo = ref(false)
+const initialSetup = ref(false)
 const groups = ref([])
 const currentId = ref(null)
 const active = computed(()=>groups.value.find(g=>g.id===currentId.value))
@@ -110,7 +112,11 @@ function notify(message, type = 'success') {
 
 async function loadUser() {
   try {
-    demo.value=(await api('/lab-api/mode')).demo
+    const mode = await api('/lab-api/mode')
+    demo.value = mode.demo
+    blankDemo.value = mode.blankDemo
+    initialSetup.value = mode.initialSetup
+    if (blankDemo.value) document.title = '空白演示 · 课程实验室'
     user.value = (await api('/lab-api/auth/me')).user
     await refresh()
     restoreSection(user.value)
@@ -156,6 +162,7 @@ function closePublicResources() {
 
 function passwordChanged(updatedUser) {
   user.value = updatedUser
+  if (updatedUser.role === 'admin') initialSetup.value = false
   refresh()
   showPasswordChange.value = false
   notify('密码已更新，可以继续使用平台')
@@ -182,27 +189,33 @@ onMounted(() => {
     <section class="login-story">
       <div class="eyebrow">VIBE CODING · 课程实验室</div>
       <h1>在这里，<br><em>探索智能体。</em></h1>
-      <p>{{ demo ? '在课程实验室里，体验从发布到提交的完整过程。' : '你的云端工作区已经准备就绪。' }}</p>
+      <p v-if="blankDemo">从第一个教学班开始，亲手搭建你的课程。<br>每次打开都能接着上次的进度继续。</p>
+      <p v-else>{{ demo ? '在课程实验室里，体验从发布到提交的完整过程。' : '你的云端工作区已经准备就绪。' }}</p>
       <div class="story-footer">
         <span class="pulse-dot"></span>
-        <span>{{ demo ? '本地演示 · 数据独立保存' : '课程实验室' }}</span>
+        <span>{{ blankDemo ? '空白演示 · 数据保存在本机' : demo ? '本地演示 · 数据独立保存' : '课程实验室' }}</span>
       </div>
     </section>
     <section class="login-panel">
       <form class="login-card" @submit.prevent="login">
         <img class="login-logo" src="/assets/branding/lab-logo.svg" alt="课程实验室 实验平台">
         <div>
-          <p class="overline">WELCOME BACK</p>
+          <p class="overline">{{ blankDemo ? '空白演示 · 本机独立运行' : 'WELCOME BACK' }}</p>
           <h2>登录课程平台</h2>
-          <p class="muted">使用老师分配给你的课程账号</p>
+          <p v-if="!initialSetup" class="muted">{{blankDemo ? '请输入管理员、教师或学生账号' : '使用老师分配给你的课程账号'}}</p>
         </div>
-        <div v-if="demo" class="sample-login">
+        <div v-if="initialSetup" class="first-login">
+          <strong>首次登录 · 管理员账号 admin</strong>
+          <p>请打开项目文件夹内的以下文件，复制初始密码。登录后按提示设置新密码。</p>
+          <code>blank-demo-data\bootstrap-admin.txt</code>
+        </div>
+        <div v-else-if="demo && !blankDemo" class="sample-login">
           <strong>本地演示 · 快速登录</strong>
           <div><button v-for="[id,name] in [['admin','管理员'],['teacher01','周一班教师'],['teacher03','双班教师'],['student01','周一班学生'],['student31','周三班学生']]" :key="id" type="button" :disabled="loginBusy" @click="sample(id)">{{ name }}</button></div>
         </div>
         <label>
           <span>账号</span>
-          <input v-model.trim="credentials.username" autocomplete="username" autofocus placeholder="例如 student01" required>
+          <input v-model.trim="credentials.username" autocomplete="username" autofocus :placeholder="blankDemo ? '输入你的账号' : '例如 student01'" required>
         </label>
         <label>
           <span>密码</span>
@@ -237,7 +250,7 @@ onMounted(() => {
         <button :class="{ active: section === 'public-resources' }" @click="openPublicResources">公共素材</button>
       </nav>
       <div class="topbar-user">
-        <span class="role-pill">{{ demo?'演示 · ':'' }}{{ admin?'管理员':staff?'教师':'学生' }}</span>
+        <span class="role-pill">{{ blankDemo?'空白演示 · ':demo?'演示 · ':'' }}{{ admin?'管理员':staff?'教师':'学生' }}</span>
         <div class="user-copy"><strong>{{ user.displayName }}</strong><span>@{{ user.username }}</span></div>
         <button v-if="!user.mustChangePassword" class="topbar-password" @click="showPasswordChange = true">修改密码</button>
         <button class="icon-button" title="退出登录" @click="logout">↗</button>

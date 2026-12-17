@@ -35,7 +35,7 @@ async function submit() {
       <div class="step-number">{{ forced ? '01' : '↻' }}</div>
       <p class="overline">{{ forced ? '首次登录' : '账号安全' }}</p>
       <h1>{{ forced ? '先设置一个只有你知道的密码' : '修改我的密码' }}</h1>
-      <p class="muted">{{ forced ? '初始密码只用于账号交付。修改后，才会开放你的个人工作区。' : `正在修改 @${props.user.username} 的登录密码。保存后立即生效。` }}</p>
+      <p class="muted">{{ forced ? `请为 @${props.user.username} 设置新密码。保存后请用新密码登录。` : `正在修改 @${props.user.username} 的登录密码。保存后立即生效。` }}</p>
       <label><span>新密码</span><input v-model="form.newPassword" type="password" minlength="8" autocomplete="new-password" placeholder="至少 8 个字符" required></label>
       <label><span>再次输入新密码</span><input v-model="form.confirmPassword" type="password" minlength="8" autocomplete="new-password" required></label>
       <p v-if="error" class="form-error">{{ error }}</p>

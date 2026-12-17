@@ -4,10 +4,22 @@
 
 | 运行方式 | 启动 | 默认地址 | 数据 |
 | --- | --- | --- | --- |
-| 本地演示 | Windows 双击 `启动演示.bat`，或运行 `npm run demo` | http://127.0.0.1:6768 | `demo-data`，首次生成样例 |
+| 空白演示 | Windows 双击 `启动空白演示.bat`，或运行 `npm run demo:blank` | http://127.0.0.1:6769 | `blank-demo-data`，首次只有管理员 |
+| 预设演示 | Windows 双击 `启动演示.bat`，或运行 `npm run demo` | http://127.0.0.1:6768 | `demo-data`，首次生成样例 |
 | 正式服务 | Linux 上配置后运行 `npm start` | http://127.0.0.1:6767 | `DATA_DIR`，默认 `data` |
 
-## 在 Windows 上演示
+## Windows 空白演示
+
+1. 双击 `启动空白演示.bat`，保留命令行窗口。浏览器会自动打开空白演示，没有快捷登录按钮。若浏览器未打开，请访问 http://127.0.0.1:6769 。
+2. 首次启动会生成管理员账号 `admin`。打开项目里的 `blank-demo-data\bootstrap-admin.txt`，复制初始密码登录，按提示设置新密码。此后请用新密码登录。初始密码文件只供管理员首次使用，请勿转发。
+3. 在「教学概览」点击「进入教学班管理」，新建教师账号。再点击「新建班级」，填写学期和班级名称，勾选任课教师。进入该班后点击「创建学生」并保存初始账号表。
+4. 退出管理员账号，用教师账号登录并修改初始密码。在「课程与作业」新建并发布课次。学生首次登录也要改密，之后可在「课程资料」上传文件、提交作业。教师在「查看提交」中写评语。
+
+**空白只指首次启动。** 关闭命令行窗口或按 Ctrl+C 后，再次双击启动脚本会沿用已创建的账号、班级、作业、文件及操作记录。两种演示可以同时打开，使用不同的登录会话。
+
+需要从头开始时，先关闭空白演示的命令行窗口，再双击 `重置空白演示数据.bat`。按 N 取消，按 Y 将现有数据完整备份到 `blank-demo-backups\blank-demo-时间戳`，再创建只有管理员的空白环境，生成新的初始密码并启动。重置只处理对应模式的数据，不会改动预设演示和正式数据。备份目录也包含账号和提交文件，请妥善保管。
+
+## Windows 预设演示
 
 1. 打开 `ailab2` 文件夹，双击 `启动演示.bat`，保留打开的命令行窗口。若浏览器没有自动打开，访问上表的演示地址。重复启动会打开已运行的服务。
 2. 在登录页选「双班教师」，进入「课程与作业」。用上方下拉框切班，选择任一课次的「复制 / 多班发布」可给另一个班单独设置截止时间。复制保留教学内容和课件，各班的提交、评语和延期独立。
@@ -73,10 +85,10 @@ npm run setup:new-api
 
 企业微信通知通过 WECOM_WEBHOOK_URL 启用。统一认证使用 IAAA_APP_ID、IAAA_APP_KEY、IAAA_CALLBACK_URL、IAAA_LOGIN_URL 和 IAAA_VALIDATE_URL，供应方需兼容此 IAAA 协议。默认使用本地账号密码。deploy/vibe-coding-class.service 提供 Linux 服务模板，使用前应按本机安装位置核对 WorkingDirectory、EnvironmentFile 和 Node 可执行文件的绝对路径。
 
-数据库、上传内容和引导凭据保存在 DATA_DIR，默认 ./data。分发源码时排除 .env、data、demo-data、demo-backups、node_modules 以及自定义数据目录，以免带出凭据与提交内容。
+数据库、上传内容和引导凭据保存在 DATA_DIR，默认 ./data。分发源码时排除 .env、data、demo-data、demo-backups、blank-demo-data、blank-demo-backups、node_modules 以及自定义数据目录，以免带出凭据与提交内容。
 
 ## 开发与验证
 
 - `npm run check` 检查服务端语法并重新构建前端到 `dist`。
-- `npm run test:sections` 在项目下建立隔离的临时数据库，验证两种启动方式、权限范围、转班、归档、作业与团队。测试结束后自动清理。
+- `npm run test:sections` 在项目下建立隔离的临时数据库，验证三种启动方式、空白演示重启与重置、权限范围、转班、归档、作业与团队。测试结束后自动清理。
 - Linux 集成测试可分别运行 `npm run test:exports`、`npm run test:teamwork`、`npm run test:team-assignments`、`npm run test:announcements` 和 `npm run test:relay`。导出和 Git 测试需要 POSIX 环境、Python 3、Git 等工具。
