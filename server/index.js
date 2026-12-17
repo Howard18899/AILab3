@@ -38,10 +38,12 @@ import { removeMember, transaction, withTeamLock } from './teams.js'
 import { teamKeys } from './team-keys.js'
 
 import { sectionRouter } from './section-routes.js'
-import { enroll, sectionFor, teachingOnly, courseScope, teamScope } from './sections.js'
+import { courseScope, teachingOnly, enroll, sectionFor, teamScope } from './sections.js'
+import { demoRouter, seedDemo, demoGit } from './demo.js'
 
-const sessionCookie = 'vibe_session'
+const sessionCookie = config.demo ? 'ailab_demo_session' : 'vibe_session'
 await ensureAdmin()
+if (config.demo) await seedDemo()
 cleanupSessions()
 
 const app = express()
@@ -51,13 +53,17 @@ const editorProxy = httpProxy.createProxyServer({ ws: true, changeOrigin: true }
 const distDir = path.resolve('dist')
 const loginAttempts = new Map()
 const loginWindowMs = 10_000
-const loginWindowLimit = 2
+const loginWindowLimit = config.demo ? 20 : 2
 const activeWorkspaceSockets = new Map()
 const harnessProxy = httpProxy.createProxyServer({ ws: true, changeOrigin: true })
 
 app.disable('x-powered-by')
 app.set('trust proxy', config.trustProxy)
-app.use('/dsh-relay/v1', dshRelayRouter({
+if (config.demo) app.use((req,res,next)=>{
+  if (!['localhost','127.0.0.1'].includes(req.hostname)) return res.sendStatus(403)
+  next()
+})
+if (!config.demo) app.use('/dsh-relay/v1', dshRelayRouter({
   upstreamBaseUrl: config.newApiOpenaiBaseUrl.replace(/\/$/u, ''),
   maxConcurrent: config.dshSearchConcurrency,
   maxQueued: config.dshSearchQueueLimit
@@ -73,7 +79,7 @@ app.use((req, res, next) => {
   next()
 })
 
-app.use('/auth/iaaa', iaaaRouter({ cookieOptions }))
+if (!config.demo) app.use('/auth/iaaa', iaaaRouter({ cookieOptions }))
 
 function cookieOptions() {
   const secure = config.publicOrigin.startsWith('https://')
@@ -346,16 +352,16 @@ function sameOrigin(req, res, next) {
 
 app.use('/lab-api', sameOrigin)
 app.use('/lab-api', publicResourceRouter({ auth, adminOnly, audit }))
-app.get('/lab-api/mode', (_req,res)=>res.json({demo:false}))
+app.get('/lab-api/mode', (_req,res)=>res.json({demo:config.demo}))
 app.use('/lab-api',sectionRouter({auth,adminOnly,cancelExports:cancelSectionExports}))
 app.use('/lab-api',courseRouter({auth,adminOnly:[teachingOnly,courseScope],readyStudent:[readyStudent,courseScope],audit,scope:courseScope}))
-const teamOptions={auth,adminOnly:teachingOnly,readyStudent,audit,scope:teamScope}
+const teamOptions={auth,adminOnly:teachingOnly,readyStudent,audit,scope:teamScope,...(config.demo ? {git:demoGit}: {})}
 app.use('/lab-api', teamRouter(teamOptions))
 app.use('/lab-api', teamAssignmentRouter(teamOptions))
 app.use('/lab-api', announcementRouter({ auth, adminOnly, audit }))
 
 app.get('/lab-api/health', async (_req, res) => {
-  res.json({ ok: true, docker: await dockerReady(), idleMinutes: config.idleMinutes })
+  res.json({ ok: true, docker: !config.demo && await dockerReady(), idleMinutes: config.idleMinutes })
 })
 
 app.post('/lab-api/auth/login', async (req, res) => {
@@ -408,6 +414,15 @@ app.post('/lab-api/auth/change-password', auth, async (req, res) => {
   res.json({ user: publicUser(findUserById(req.user.id)) })
 })
 
+if (config.demo) {
+  app.use('/lab-api',demoRouter({auth,readyStudent,adminOnly}))
+  // Only account actions that have a local implementation can reach the live router.
+  app.use((req,res,next)=>{
+    if (!/^\/(lab-api|harness|editor)(\/|$)/i.test(req.path)) return next()
+    if (req.method==='POST' && /^\/lab-api\/admin\/users\/(batch|\d+\/reset-password)$/.test(req.path)) return next()
+    return res.status(409).json({error:'本地演示未连接云端服务'})
+  })
+}
 app.get('/lab-api/container', auth, readyStudent, async (req, res) => {
   res.json({ container: await stateFor(req.user.id) })
 })
@@ -1014,7 +1029,7 @@ app.post('/lab-api/admin/users/batch', auth, adminOnly, async (req, res) => {
   let completed = 0
   send({ type: 'progress', completed, total: prepared.length })
   try {
-    const relayAccounts = await provisionNewApiStudents(prepared, {
+    const relayAccounts = config.demo ? prepared.map(()=>({})) : await provisionNewApiStudents(prepared, {
       initialQuota: weeklyQuota,
       onProgress: () => {
         completed++
@@ -1036,20 +1051,21 @@ app.post('/lab-api/admin/users/batch', auth, adminOnly, async (req, res) => {
         const result = statement.run(
           entry.username, entry.displayName, entry.passwordHash, time,
           relay.newApiUserId ?? null, relay.newApiUsername ?? null, relay.newApiTokenId ?? null,
-          encryptSecret(relay.apiKey), time,
+          config.demo ? null : encryptSecret(relay.apiKey), config.demo ? null : time,
           config.defaultStudentImageVersion === 'stable' ? 'stable' : 'canary', config.defaultStudentImageVersion
         )
         enroll(targetSection.id,Number(result.lastInsertRowid))
+        if (config.demo) db.prepare('UPDATE users SET teamwork_enabled=1 WHERE id=?').run(result.lastInsertRowid)
         created.push({
           id: Number(result.lastInsertRowid), username: entry.username,
-          displayName: entry.displayName, password: entry.password, modelProvisioned: true
+          displayName: entry.displayName, password: entry.password, modelProvisioned: !config.demo
         })
       }
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')
       let cleanupFailures = 0
-      for (const relay of relayAccounts) {
+      for (const relay of config.demo ? [] : relayAccounts) {
         try {
           await deleteNewApiUser(relay.newApiUserId)
         } catch {
@@ -1261,6 +1277,7 @@ harnessProxy.on('error', (error, _req, resOrSocket) => {
 })
 
 server.on('upgrade', async (request, socket, head) => {
+  if (config.demo) return socket.destroy()
   try {
     const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`)
     if (url.pathname === '/harness' || url.pathname.startsWith('/harness/')) {
@@ -1372,19 +1389,23 @@ setInterval(() => {
     else loginAttempts.delete(username)
   }
 }, loginWindowMs).unref()
-setInterval(() => stopIdleContainers((userId) => {
+if (!config.demo) setInterval(() => stopIdleContainers((userId) => {
   audit(null, 'container.idle_stop', userId, { idleMinutes: config.idleMinutes })
 }), 60_000).unref()
 setInterval(() => {
   for (const userId of activeWorkspaceSockets.keys()) touchActivity(userId)
 }, 60_000).unref()
-setInterval(() => processDueQuotaRequests(), 30_000).unref()
+if (!config.demo) setInterval(() => processDueQuotaRequests(), 30_000).unref()
 // Only resume automatic grants here. An interrupted manual grant needs review
 // before retrying because the relay may already have applied it.
 db.prepare("UPDATE quota_requests SET status = 'scheduled' WHERE status = 'processing' AND due_at IS NOT NULL").run()
-processDueQuotaRequests()
+if (!config.demo) processDueQuotaRequests()
 
 server.listen(config.port, config.host, async () => {
+  if (config.demo) {
+    console.log('[demo] 本地演示已就绪 http://127.0.0.1:'+server.address().port)
+    return
+  }
   startCourseExportMaintenance()
   const dockerOk = await dockerReady()
   console.log(`[server] Vibe Coding Lab 已监听 http://${config.host}:${server.address().port}`)

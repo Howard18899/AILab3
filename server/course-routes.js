@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { config } from './config.js'
 import { courseSettings, roster, sectionFor, check, enrolled } from './sections.js'
 import { setLessonPaths } from './section-routes.js'
 import path from 'node:path'
@@ -386,7 +387,7 @@ function parseLessonBody(body, existing = {}) {
 
 export function courseRouter({ auth, adminOnly, readyStudent, audit, scope = (_q,_r,next)=>next() }) {
   const router = express.Router()
-  restoreExportJobs()
+  if (!config.demo) restoreExportJobs()
 
   router.get('/course', auth, readyStudent, (req, res) => {
     const rows = db.prepare('SELECT * FROM course_lessons WHERE section_id IS ? AND published=1 ORDER BY position DESC,id DESC').all(req.section?.id ?? null)
@@ -1031,6 +1032,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit, scope = (_q
     if (!Number.isSafeInteger(scheduledAt) || scheduledAt < Date.now() - 60_000 || scheduledAt > Date.now() + 30 * 86_400_000) {
       return res.status(400).json({ error: '请选择当前时间至未来 30 天内的执行时间' })
     }
+    check(!config.demo,'本地演示未接入对话服务',409)
     const job = startSubmissionExport(row, true, req.user.id, { snapshot: true, scheduledAt })
     audit(req.user.id, 'admin.course_export_snapshot_scheduled', null, { lessonId: row.id, jobId: job.id, scheduledAt: job.scheduledAt })
     res.status(202).json(publicSubmissionExportJob(job))
@@ -1053,6 +1055,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit, scope = (_q
   router.post('/admin/course/lessons/:id/submissions/export', auth, adminOnly, (req, res) => {
     const row = lesson(req.params.id)
     if (!row) return res.status(404).json({ error: '课次不存在' })
+    check(!config.demo,'本地演示未接入对话服务',409)
     const job = startSubmissionExport(row, true, req.user.id)
     res.status(202).json(publicSubmissionExportJob(job))
   })
@@ -1083,7 +1086,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit, scope = (_q
     const row = lesson(req.params.id)
     if (!row) return res.status(404).json({ error: '课次不存在' })
     if (req.query.includeRelayLogs === '1') {
-      check(req.user.role==='admin' && !req.section?.archived ,'仅正式环境的管理员可导出对话')
+      check(req.user.role==='admin' && !req.section?.archived && !config.demo,'仅正式环境的管理员可导出对话')
       const job = startSubmissionExport(row, true, req.user.id)
       return res.status(202).json(publicSubmissionExportJob(job))
     }

@@ -1,4 +1,6 @@
-import 'dotenv/config'
+import dotenv from 'dotenv'
+const demo = process.argv.includes('--demo')
+if (!demo) dotenv.config({ quiet: true, path:process.env.DOTENV_CONFIG_PATH || '.env' })
 import path from 'node:path'
 
 const integer = (value, fallback) => {
@@ -35,18 +37,19 @@ if (!imageVersionCatalog.some((entry) => entry.id === defaultStudentImageVersion
 }
 
 export const config = {
-  host: process.env.HOST || '127.0.0.1',
-  port: integer(process.env.PORT, 6767),
-  publicOrigin: process.env.PUBLIC_ORIGIN || '',
-  wecomWebhookUrl: process.env.WECOM_WEBHOOK_URL?.trim() || '',
+  demo,
+  host: demo ? '127.0.0.1' : process.env.HOST || '127.0.0.1',
+  port: demo ? 6768 : integer(process.env.PORT, 6767),
+  publicOrigin: demo ? '' : process.env.PUBLIC_ORIGIN || '',
+  wecomWebhookUrl: demo ? '' : process.env.WECOM_WEBHOOK_URL?.trim() || '',
   iaaaAppId: process.env.IAAA_APP_ID || '',
   iaaaAppKey: process.env.IAAA_APP_KEY || '',
   iaaaCallbackUrl: process.env.IAAA_CALLBACK_URL || '',
   // Only trust a local reverse proxy, which must overwrite forwarded client headers.
   trustProxy: process.env.TRUST_PROXY || 'loopback',
-  dataDir: path.resolve(process.env.DATA_DIR || './data'),
-  adminUsername: process.env.ADMIN_USERNAME || 'admin',
-  adminPassword: process.env.ADMIN_PASSWORD || '',
+  dataDir: path.resolve(demo ? './demo-data' : process.env.DATA_DIR || './data'),
+  adminUsername: demo ? 'admin' : process.env.ADMIN_USERNAME || 'admin',
+  adminPassword: demo ? 'Demo2027!' : process.env.ADMIN_PASSWORD || '',
   teamworkGitImage: process.env.TEAMWORK_GIT_IMAGE || 'vibe-teamwork-git:2',
   dockerImage,
   dockerCanaryImage,
@@ -82,4 +85,7 @@ export const config = {
   newApiPostgresDb: process.env.NEW_API_POSTGRES_DB || 'new-api',
   tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY || '',
   sessionDays: 7
+}
+if (!demo && config.dataDir.toLowerCase() === path.resolve('./demo-data').toLowerCase()) {
+  throw new Error('demo-data 只用于本地演示，请设置独立的正式数据目录')
 }

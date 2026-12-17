@@ -1,5 +1,6 @@
 <script setup>
 import { inject } from 'vue'
+import LocalFiles from './LocalFiles.vue'
 const demo=inject('demo'),platformAdmin=inject('admin'),archived=inject('archived')
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { api, formatTime } from '../api.js'
@@ -257,11 +258,12 @@ onMounted(refresh)
       <div class="student-team-tabs" role="tablist" aria-label="团队工作区">
         <button v-for="(tab, index) in studentTabs" :id="`team-tab-${tab.id}`" :key="tab.id" type="button" role="tab" :aria-selected="studentTab === tab.id" :aria-controls="`team-panel-${tab.id}`" :tabindex="studentTab === tab.id ? 0 : -1" @click="studentTab = tab.id" @keydown="changeStudentTab($event, index)">{{ tab.label }}<span v-if="tab.id === 'assignments' && assignmentCount !== null">{{ assignmentCount }}</span></button>
       </div>
-      <div v-show="studentTab === 'repository'" id="team-panel-repository" role="tabpanel" aria-labelledby="team-tab-repository" tabindex="0"><TeamRepository @notify="(...args) => emit('notify', ...args)" @revoked="emit('revoked')" /></div>
+      <div v-show="studentTab === 'repository'" id="team-panel-repository" role="tabpanel" aria-labelledby="team-tab-repository" tabindex="0"><LocalFiles v-if="demo" :team="current.id" @notify="(...args)=>emit('notify',...args)" /><TeamRepository v-else @notify="(...args) => emit('notify', ...args)" @revoked="emit('revoked')" /></div>
       <div v-show="studentTab === 'assignments'" id="team-panel-assignments" role="tabpanel" aria-labelledby="team-tab-assignments" tabindex="0"><TeamAssignments :team="current" :captain="captain" @loaded="assignmentCount = $event" @notify="(...args) => emit('notify', ...args)" /></div>
       <div v-if="teamKeyEnabled && studentTab === 'model-key'" id="team-panel-model-key" role="tabpanel" aria-labelledby="team-tab-model-key" tabindex="0"><TeamModelKey :team="current" @enabled-change="current.modelKey.enabled = $event" @notify="(...args) => emit('notify', ...args)" /></div>
     </div>
     <TeamModelKey v-if="platformAdmin && current && !demo && !archived" :key="current.id" :team="current" admin @changed="refresh" @notify="(...args) => emit('notify', ...args)" />
+    <LocalFiles v-if="admin && current && demo" :team="current.id" admin @notify="(...args)=>emit('notify',...args)" />
     <section v-if="admin && current && !demo" class="team-card">
       <div class="team-heading"><h2>团队远端仓库</h2><button class="button primary" :disabled="busy" @click="browseRemote()">{{ repository ? '刷新远端' : '查看远端成果' }}</button></div><p>这里展示已经分享的版本；学生尚未分享的本地修改不会出现。</p>
       <p v-if="repository && !repository.ready">仓库尚未准备。成员首次准备团队目录后会创建仓库。</p>

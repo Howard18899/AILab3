@@ -7,3 +7,7 @@ releases/
 .DS_Store
 __pycache__/
 *.pyc
+
+demo-data/
+demo-backups/
+section-test-*/

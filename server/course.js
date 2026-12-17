@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { localCopy, localList, localInspect } from './local-workspace.js'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -58,6 +59,7 @@ async function withVolume(userId, task) {
 
 export async function listWorkspace(userId, requested = '') {
   const relative = requested ? workspacePath(requested) : ''
+  if (config.demo) return localList(userId,relative)
   try { await docker(['volume', 'inspect', workspaceVolume(userId)]) } catch { throw courseError('工作区尚未初始化', 409) }
   const script = `root=/workspace; target="$root"; [ -n "$1" ] && target="$root/$1"; [ -d "$target" ] || exit 44
 find -P "$target" -mindepth 1 -maxdepth 1 -printf '%y\\t%s\\t%f\\n' | sort -k1,1 -k3,3`
@@ -76,6 +78,7 @@ find -P "$target" -mindepth 1 -maxdepth 1 -printf '%y\\t%s\\t%f\\n' | sort -k1,1
 
 export async function inspectWorkspace(userId, requested, ignored = []) {
   const relative = workspacePath(requested)
+  if (config.demo) return localInspect(userId,relative,ignored)
   try { await docker(['volume', 'inspect', workspaceVolume(userId)]) } catch { throw courseError('工作区尚未初始化', 409) }
   const script = `target="/workspace/$1"; [ -e "$target" ] || exit 44
 find -P "$target" -type f -printf '%s\\t%p\\0'`
@@ -99,6 +102,7 @@ find -P "$target" -type f -printf '%s\\t%p\\0'`
 
 export async function copyFromWorkspace(userId, requested, destination, limits, ignored = []) {
   const relative = workspacePath(requested)
+  if (config.demo) return localInspect(userId,relative,ignored,destination,limits)
   return withVolume(userId, async (helper) => {
     const findArgs = ['run', '--rm', '--entrypoint', '/usr/bin/find', '--volume', `${workspaceVolume(userId)}:/workspace:ro`, config.dockerImage, '-P', `/workspace/${relative}`, '-printf', '%y\t%s\t%p\\0']
     const listing = await docker(findArgs)
@@ -128,6 +132,7 @@ export async function copyFromWorkspace(userId, requested, destination, limits, 
 
 export async function copyToWorkspace(userId, sources, targetDirectory) {
   const relative = workspacePath(targetDirectory)
+  if (config.demo) return localCopy(userId,relative,sources)
   return withVolume(userId, async (helper) => {
     await docker(['start', helper])
     await docker(['exec', helper, 'mkdir', '-p', `/workspace/${relative}`])

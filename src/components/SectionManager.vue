@@ -20,6 +20,7 @@ async function load(){
       const result=await api('/lab-api/sections/accounts')
       users.value=result.users
       members.value=result.enrollments
+      if (demo.value) logs.value=(await api('/lab-api/local/audit')).logs
     }
     if (sid()) {
       const result=await api('/lab-api/sections/'+sid()+'/roster')
@@ -35,6 +36,11 @@ watch(()=>group.value?.announcement,v=>{notice.value=v||''})
 function open(mode,row={}){
   error.value=''
   form.value={...row,disabled:!!row.disabled}
+  if (mode==='学生账号') {
+    api('/lab-api/local/students/'+row.id+'/usage').then(q=>{
+      if (form.value.id===row.id && modal.value===mode) form.value.weekly=q.weekly
+    }).catch(e=>{error.value=e.message})
+  }
   if(mode==='班级设置') form.value.staff=(row.staff||[]).map(t=>t.id)
   if(mode==='转班') form.value.target=targets.value[0]?.id
   selected.value=[]
@@ -84,12 +90,20 @@ async function submit(){
     case '加入已有账号': await post('/'+sid()+'/enroll',{userIds:selected.value});break
     case '转班': await post('/'+f.target+'/enroll',{userIds:[f.id],from:sid()});break
     case '安排补交': await post('/'+sid()+'/makeup',{userId:f.user_id,lessonId:f.id,deadline:new Date(f.date).getTime()});break
+    case '学生账号':
+      await api('/lab-api/local/students/'+f.id,{method:'PATCH',body:f})
+      if (f.password) await api('/lab-api/admin/users/'+f.id+'/reset-password',{method:'POST',body:{password:f.password}})
+      break
   }
 }
 function archive(){
   const archived=!group.value.archived
   if(!confirm(archived?'确认归档班级？课件和作业将只读，班内团队将归档并停止使用团队密钥。':'恢复教学和随班归档的团队？团队密钥不会自动重新启用。')) return
   send(()=>post('/'+sid()+'/archive',{archived}),archived?'已归档':'已恢复教学')
+}
+function removeStudent(){
+  if(!confirm('永久删除演示账号、工作区及提交记录？')) return
+  send(()=>api('/lab-api/local/students/'+form.value.id,{method:'DELETE'}),'已删除')
 }
 </script>
 <template>
@@ -104,6 +118,7 @@ function archive(){
   <div class="switch-tabs">
     <button :class="{on:tab==='roster'}" @click="tab='roster'">班级与学生</button>
     <button v-if="admin" :class="{on:tab==='teachers'}" @click="tab='teachers'">教师账号</button>
+    <button v-if="admin && demo" :class="{on:tab==='logs'}" @click="tab='logs';load()">操作记录</button>
   </div>
   <section v-if="tab==='teachers'" class="sheet">
     <div class="school-head"><h2>任课教师</h2><button class="button primary compact" @click="open('教师账号')">＋ 新建教师</button></div>
@@ -112,6 +127,9 @@ function archive(){
       <span>{{groups.filter(g=>g.staff.some(t=>t.id===u.id)).map(g=>g.name).join('、')||'未分配'}}</span>
       <span>{{u.disabled?'已停用':'正常'}}</span><button @click="open('教师账号',u)">管理账号</button>
     </div>
+  </section>
+  <section v-else-if="tab==='logs'" class="sheet"><h2>最近操作</h2>
+    <details v-for="(log,i) in logs" :key="i" class="school-log"><summary>{{formatTime(log.created_at)}}　{{log.display_name}}　{{log.action}}</summary>{{log.details}}</details>
   </section>
   <template v-else-if="group">
     <section class="sheet">
@@ -140,7 +158,7 @@ function archive(){
       </div>
       <div v-for="u in filtered" :key="u.id" class="person">
         <strong>{{u.displayName}}</strong><span>{{u.username}}</span><span>{{u.team||'未组队'}}</span><span>{{u.disabled?'已停用':'正常'}}</span>
-        <div class="bar" v-if="admin && !group.archived"><button @click="open('转班',u)">转班</button></div>
+        <div class="bar" v-if="admin && !group.archived"><button v-if="demo" @click="open('学生账号',u)">账号</button><button @click="open('转班',u)">转班</button></div>
         <div class="makeups" v-if="exemptions.some(e=>e.user_id===u.id)">
           转入前免交任务
           <button v-for="e in exemptions.filter(e=>e.user_id===u.id)" :key="e.id" :disabled="!!group.archived" @click="open('安排补交',e)">{{e.title}} · 安排补交</button>
@@ -166,11 +184,13 @@ function archive(){
         <p v-if="!teachers.length">可先建班，添加教师账号后再分配。</p>
         <label v-for="t in teachers" :key="t.id" class="pick"><input v-model="form.staff" type="checkbox" :value="t.id">{{t.displayName}} · {{t.username}} {{t.disabled?'已停用':''}}</label>
       </template>
-      <template v-else-if="modal==='教师账号'">
+      <template v-else-if="modal==='教师账号' || modal==='学生账号'">
         <label>账号<input v-model.trim="form.username" :disabled="!!form.id" required></label>
         <label>姓名<input v-model.trim="form.displayName" maxlength="50" required></label>
         <label>{{form.id?'重置密码（留空不改）':'初始密码'}}<input type="password" autocomplete="new-password" :required="!form.id" minlength="8" maxlength="128" v-model="form.password"></label>
+        <label v-if="modal==='学生账号'">模型周额度（演示）<input type="number" v-model.number="form.weekly" min="0" required></label>
         <label v-if="form.id" class="pick"><input type="checkbox" v-model="form.disabled">停用账号</label>
+        <button v-if="modal==='学生账号'" type="button" class="danger-text" @click="removeStudent">删除演示账号</button>
       </template>
       <template v-else-if="modal==='创建学生'">
         <p>将直接加入 {{group.term}} · {{group.name}}。粘贴 Excel 名单或导入 CSV，每行填写账号、姓名、可选密码，留空自动生成密码。每批最多 200 人。</p>

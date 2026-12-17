@@ -13,6 +13,7 @@ import StudentAnnouncement from './components/StudentAnnouncement.vue'
 import TeamHistory from './components/TeamHistory.vue'
 import TeachingHome from './components/TeachingHome.vue'
 import SectionManager from './components/SectionManager.vue'
+import LocalFiles from './components/LocalFiles.vue'
 import './sections.css'
 
 const demo = ref(false)
@@ -52,6 +53,10 @@ async function refresh(preferred) {
     select(result.sections.find(g=>g.id===id)?.id ?? result.sections[0]?.id ?? null)
   } catch(e) { notify(e.message,'error') }
   finally { if(version===requestVersion) loadingGroups.value=false }
+}
+function sample(name) {
+  credentials.value={username:name,password:'Demo2027!'}
+  login()
 }
 const Teamwork = defineAsyncComponent(() => import('./components/Teamwork.vue'))
 const user = ref(null)
@@ -191,6 +196,10 @@ onMounted(() => {
           <h2>登录课程平台</h2>
           <p class="muted">使用老师分配给你的课程账号</p>
         </div>
+        <div v-if="demo" class="sample-login">
+          <strong>本地演示 · 快速登录</strong>
+          <div><button v-for="[id,name] in [['admin','管理员'],['teacher01','周一班教师'],['teacher03','双班教师'],['student01','周一班学生'],['student31','周三班学生']]" :key="id" type="button" :disabled="loginBusy" @click="sample(id)">{{ name }}</button></div>
+        </div>
         <label>
           <span>账号</span>
           <input v-model.trim="credentials.username" autocomplete="username" autofocus placeholder="例如 student01" required>
@@ -241,6 +250,7 @@ onMounted(() => {
     <PublicResources v-else-if="section === 'public-resources'" :admin="user.role === 'admin'" @notify="notify" />
     <AdminDashboard v-else-if="admin && !demo && section==='operations'" @notify="notify" />
     <StudentDashboard v-else-if="!staff && !demo && section==='workspace'" :user="user" @notify="notify" />
+    <LocalFiles v-else-if="!staff && demo && section==='model-usage'" usage @notify="notify" />
     <StudentModelUsage v-else-if="!staff && !demo && section==='model-usage'" @notify="notify" />
     <p v-else-if="loadingGroups" class="dashboard">正在加载班级…</p>
     <TeachingHome v-else-if="staff && section==='home'" :user="user" @navigate="navigate" @refresh="refresh" />
@@ -261,6 +271,7 @@ onMounted(() => {
         <TeamHistory v-if="section==='teamwork' && archived && !staff" @notify="notify" />
         <Teamwork v-else-if="section==='teamwork' && (staff || user.teamworkEnabled)" :user="user" :admin="staff" @notify="notify" @revoked="teamworkRevoked" />
         <AdminCourse v-else-if="staff" @notify="notify" />
+        <LocalFiles v-else-if="demo && section==='workspace'" @notify="notify" />
         <StudentCourse v-else @notify="notify" />
       </div>
     </template>

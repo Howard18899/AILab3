@@ -124,6 +124,16 @@ async function withdrawExtension(request) {
   finally { busy.value = false }
 }
 
+async function upload(lesson,event) {
+  busy.value=true
+  try {
+    for(const file of event.target.files) {
+      const res=await fetch(scoped('/lab-api/local/files?lessonId='+lesson.id+'&name='+encodeURIComponent(file.name)),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file})
+      if(!res.ok) throw new Error((await res.json()).error)
+    }
+    emit('notify','已上传到工作区，请点击提交约定路径完成提交')
+  } catch(e){emit('notify',e.message,'error')} finally{busy.value=false;event.target.value=''}
+}
 onMounted(load)
 </script>
 
@@ -160,6 +170,7 @@ onMounted(load)
           <code>/workspace/{{ lesson.assignmentPath }}</code>
           <p v-if="lesson.exempt" class="muted">转班前的作业，已免交。</p>
           <template v-if="!archived && !lesson.exempt">
+          <label v-if="demo" class="button secondary compact">上传到本课作业目录<input hidden type="file" multiple @change="upload(lesson,$event)"></label>
           <label class="submission-note"><span>提交备注（选填，最多 500 字）</span><textarea v-model="submissionNotes[lesson.id]" rows="2" maxlength="500" placeholder="例如：实现思路、需要老师留意的问题"></textarea></label>
           <div class="submission-actions">
             <button class="button primary compact" :disabled="busy" @click="submit(lesson)">提交约定路径</button>

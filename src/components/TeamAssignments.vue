@@ -128,7 +128,8 @@ watch(() => props.team?.id, () => { confirmation.value = null; assignments.value
   <section class="team-card team-assignments" :class="{ 'student-team-assignments': !admin }" aria-label="小组作业">
     <div class="team-heading"><div><h2>小组作业</h2><p>{{ admin ? '按本班队伍发布资料，收取队长提交的共享版本。' : '队长统一提交共享版本，全队可查看记录与评语。' }}</p></div><div class="team-actions"><button v-if="admin" class="button primary compact" :disabled="busy" @click="edit()">新建小组作业</button><button class="button secondary compact" :disabled="busy" @click="action(load)">刷新</button></div></div>
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-    <p v-if="admin" class="muted">资料目录：<code>/workspace/course/group-work/materials/&lt;作业ID&gt;</code> · 协作目录：<code>/workspace/course/group-work/homework</code></p>
+    <p v-if="demo" class="muted">本地演示使用团队共享文件，队长可提交当前快照。</p>
+    <p v-else-if="admin" class="muted">资料目录：<code>/workspace/course/group-work/materials/&lt;作业ID&gt;</code> · 协作目录：<code>/workspace/course/group-work/homework</code></p>
     <p v-if="!assignments.length">暂无{{ admin ? '' : '已发布的' }}小组作业。</p>
     <form v-if="editing" class="team-form assignment-editor" @submit.prevent="save">
       <h3>{{ editing.id ? '编辑小组作业' : '新建小组作业' }}</h3>
