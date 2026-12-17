@@ -1,4 +1,6 @@
 import fs from 'node:fs'
+import { courseSettings, roster, sectionFor, check, enrolled } from './sections.js'
+import { setLessonPaths } from './section-routes.js'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHash, randomUUID } from 'node:crypto'
@@ -68,7 +70,7 @@ function validHours(hours) {
 
 function lateSubmissionPolicy(lessonId, userId, at = now()) {
   const row = lesson(lessonId)
-  const course = getCourseSettings()
+  const course = courseSettings(row.section_id)
   const deadline = userId ? effectiveDeadline(lessonId, userId, row.deadline_at) : row.deadline_at
   const hours = row.late_hours ?? (course.COURSE_LATE_ENABLED === '1' ? Number(course.COURSE_LATE_HOURS) : 0)
   const manual = db.prepare('SELECT * FROM lesson_extensions WHERE lesson_id=? AND user_id=?').get(lessonId, userId)
@@ -132,7 +134,7 @@ function lessonView(row, userId = null, includeHistory = false) {
     WHERE lesson_id = ? AND user_id = ? ORDER BY version DESC`).all(row.id, userId) : []
   const extensionRequests = userId ? db.prepare(`SELECT * FROM assignment_extension_requests
     WHERE lesson_id = ? AND user_id = ? ORDER BY created_at DESC`).all(row.id, userId) : []
-  const pendingExtensionCount = db.prepare(`SELECT count(*) count FROM assignment_extension_requests r
+  const pendingExtensionCount = userId ? undefined : db.prepare(`SELECT count(*) count FROM assignment_extension_requests r
     JOIN users u ON u.id = r.user_id
     WHERE r.lesson_id = ? AND r.status = 'pending' AND u.disabled = 0`).get(row.id).count
   const latestMaterialIds = new Set(db.prepare('SELECT max(id) id FROM lesson_materials WHERE lesson_id = ? GROUP BY filename').all(row.id).map((item) => item.id))
@@ -145,6 +147,7 @@ function lessonView(row, userId = null, includeHistory = false) {
   }
   const effectiveDeadlineAt = userId ? effectiveDeadline(row.id, userId, row.deadline_at) : row.deadline_at
   return {
+    exempt: !!userId && !!db.prepare('SELECT 1 FROM lesson_exemptions WHERE lesson_id=? AND user_id=?').get(row.id,userId),
     id: row.id, position: row.position, title: row.title, lessonDate: row.lesson_date,
     description: row.description, assignmentInstructions: row.assignment_instructions,
     coursewarePath: row.courseware_path, assignmentPath: row.assignment_path,
@@ -182,8 +185,8 @@ function lesson(id, publishedOnly = false) {
 
 function previousLesson(row) {
   return db.prepare(`SELECT * FROM course_lessons
-    WHERE position < ? OR (position = ? AND id < ?)
-    ORDER BY position DESC, id DESC LIMIT 1`).get(row.position, row.position, row.id) || null
+    WHERE section_id IS ? AND (position < ? OR (position = ? AND id < ?))
+    ORDER BY position DESC, id DESC LIMIT 1`).get(row.section_id,row.position, row.position, row.id) || null
 }
 
 const submissionExportJobs = new Map()
@@ -370,13 +373,13 @@ function parseLessonBody(body, existing = {}) {
   }
 }
 
-export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
+export function courseRouter({ auth, adminOnly, readyStudent, audit, scope = (_q,_r,next)=>next() }) {
   const router = express.Router()
   restoreExportJobs()
 
   router.get('/course', auth, readyStudent, (req, res) => {
-    const rows = db.prepare('SELECT * FROM course_lessons WHERE published = 1 ORDER BY position DESC, id DESC').all()
-    res.json({ course: getCourseSettings(), lessons: rows.map((row) => lessonView(row, req.user.id)) })
+    const rows = db.prepare('SELECT * FROM course_lessons WHERE section_id IS ? AND published=1 ORDER BY position DESC,id DESC').all(req.section?.id ?? null)
+    res.json({ course: courseSettings(req.section?.id ?? null), lessons: rows.map((row) => lessonView(row, req.user.id)) })
   })
 
   router.get('/course/workspace', auth, readyStudent, async (req, res) => {
@@ -416,6 +419,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
     const storedName = `${row.id}-${req.user.id}-${version}-${Date.now()}`
     const destination = path.join(submissionDir, storedName)
     const copied = await copyFromWorkspace(req.user.id, sourcePath, destination, { maxBytes: row.max_bytes, maxFiles: row.max_files }, ignored(row))
+    if (req.section) sectionFor(req.user,req.section.id,true)
     const result = db.prepare(`INSERT INTO assignment_submissions
       (lesson_id, user_id, version, source_path, standard_path, stored_name, original_name, size, file_count, late, note, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(row.id, req.user.id, version, sourcePath,
@@ -484,7 +488,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
       WHERE m.id = ? AND l.published = 1`).get(Number(req.params.id))
     if (!material) return res.status(404).json({ error: '课件不存在' })
     const row = lesson(material.lesson_id, true)
-    await copyToWorkspace(req.user.id, [], row.assignment_path)
+    if (!req.section?.archived) await copyToWorkspace(req.user.id, [], row.assignment_path)
     audit(req.user.id, 'course.assignment_directory_prepared', req.user.id, { lessonId: row.id, path: row.assignment_path, trigger: 'material_download' })
     return sendStored(res, path.join(materialDir, material.stored_name), material.filename)
   })
@@ -501,21 +505,22 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
     res.json({ ok: true, path: `/workspace/${row.courseware_path}` })
   })
 
-  router.get('/course/submissions/:id/download', auth, (req, res) => {
+  router.get('/course/submissions/:id/download', auth, scope, (req, res) => {
     const submission = db.prepare('SELECT * FROM assignment_submissions WHERE id = ?').get(Number(req.params.id))
-    if (!submission || (req.user.role !== 'admin' && submission.user_id !== req.user.id)) return res.status(404).json({ error: '提交记录不存在' })
+    if (!submission || (req.user.role === 'student' && submission.user_id !== req.user.id)) return res.status(404).json({ error: '提交记录不存在' })
     return sendStored(res, path.join(submissionDir, submission.stored_name), submission.original_name)
   })
 
-  router.get('/admin/course', auth, adminOnly, (_req, res) => {
-    const rows = db.prepare('SELECT * FROM course_lessons ORDER BY position DESC, id DESC').all()
-    res.json({ course: getCourseSettings(), lessons: rows.map((row) => lessonView(row, null, true)) })
+  router.get('/admin/course', auth, adminOnly, (req, res) => {
+    const rows = db.prepare('SELECT * FROM course_lessons WHERE section_id IS ? ORDER BY position DESC,id DESC').all(req.section?.id ?? null)
+    res.json({ course: courseSettings(req.section?.id ?? null), lessons: rows.map((row) => lessonView(row, null, true)) })
   })
 
   router.put('/admin/course', auth, adminOnly, (req, res) => {
     const courseName = String(req.body?.COURSE_NAME || '').trim()
     if (!courseName || courseName.length > 100) return res.status(400).json({ error: '课程名称需为 1–100 个字符' })
-    const settings = { ...getCourseSettings(), COURSE_NAME: courseName }
+    const settings = { ...courseSettings(req.section?.id ?? null), COURSE_NAME: courseName }
+    if (req.user.role==='teacher') check(courseName===getCourseSettings().COURSE_NAME,'课程名称由管理员统一设置')
     if (req.body.lateEnabled !== undefined) {
       if (typeof req.body.lateEnabled !== 'boolean') return res.status(400).json({ error: '请选择课程默认晚交规则' })
       settings.COURSE_LATE_ENABLED = req.body.lateEnabled ? '1' : '0'
@@ -524,8 +529,12 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
       if (!validHours(req.body.lateHours)) return res.status(400).json({ error: '默认晚交时长须为 1–8760 的整数小时' })
       settings.COURSE_LATE_HOURS = String(req.body.lateHours)
     }
-    const course = updateCourseSettings(settings)
-    audit(req.user.id, 'admin.course_updated', null, course)
+    if (req.section) {
+      db.prepare('UPDATE sections SET late_enabled=?,late_hours=? WHERE id=?').run(Number(settings.COURSE_LATE_ENABLED), Number(settings.COURSE_LATE_HOURS),req.section.id)
+      if (req.user.role==='admin') updateCourseSettings({...getCourseSettings(),COURSE_NAME:courseName})
+    } else updateCourseSettings(settings)
+    const course = courseSettings(req.section?.id ?? null)
+    audit(req.user.id, 'admin.course_updated', null, {...course,sectionId:req.section?.id})
     res.json({ course })
   })
 
@@ -538,6 +547,10 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(value.position, value.title, value.lessonDate, value.description,
       value.assignmentInstructions, value.coursewarePath, value.assignmentPath, value.deadlineAt, value.published ? 1 : 0,
       value.maxBytes, value.maxFiles, JSON.stringify(value.ignoredNames), value.lateHours, time, time)
+    if (req.section) {
+      db.prepare('UPDATE course_lessons SET section_id=? WHERE id=?').run(req.section.id,result.lastInsertRowid)
+      setLessonPaths(req.section.id,Number(result.lastInsertRowid))
+    }
     const row = lesson(Number(result.lastInsertRowid))
     audit(req.user.id, 'admin.lesson_created', null, { lessonId: row.id, title: row.title })
     res.status(201).json({ lesson: lessonView(row) })
@@ -551,6 +564,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
     db.prepare(`UPDATE course_lessons SET position=?,title=?,lesson_date=?,description=?,assignment_instructions=?,courseware_path=?,assignment_path=?,deadline_at=?,published=?,max_bytes=?,max_files=?,ignored_names=?,late_hours=?,updated_at=? WHERE id=?`)
       .run(value.position, value.title, value.lessonDate, value.description, value.assignmentInstructions, value.coursewarePath,
         value.assignmentPath, value.deadlineAt, value.published ? 1 : 0, value.maxBytes, value.maxFiles, JSON.stringify(value.ignoredNames), value.lateHours, now(), row.id)
+    if (req.section) setLessonPaths(req.section.id,row.id)
     recalculateLate(row.id)
     audit(req.user.id, 'admin.lesson_updated', null, { lessonId: row.id })
     res.json({ lesson: lessonView(lesson(row.id)) })
@@ -564,7 +578,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
     const materials = db.prepare('SELECT stored_name FROM lesson_materials WHERE lesson_id = ?').all(row.id)
     db.prepare('DELETE FROM course_lessons WHERE id = ?').run(row.id)
     for (const item of materials) fs.rm(path.join(materialDir, item.stored_name), { force: true }, () => {})
-    audit(req.user.id, 'admin.lesson_deleted', null, { lessonId: row.id })
+    audit(req.user.id, 'admin.lesson_deleted', null, { lessonId: row.id, sectionId:row.section_id })
     res.json({ ok: true })
   })
 
@@ -575,6 +589,10 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
     const storedName = `${row.id}-${Date.now()}-${Math.random().toString(16).slice(2)}-${filename}`
     const destination = path.join(materialDir, storedName)
     const size = await streamUpload(req, destination, row.max_bytes)
+    if (req.section) {
+      try { sectionFor(req.user,req.section.id,true); check(lesson(row.id)?.section_id===req.section.id) }
+      catch(e) { fs.rmSync(destination,{force:true});throw e }
+    }
     const result = db.prepare('INSERT INTO lesson_materials (lesson_id, filename, stored_name, size, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)')
       .run(row.id, filename, storedName, size, req.user.id, now())
     audit(req.user.id, 'admin.material_uploaded', null, { lessonId: row.id, filename, size })
@@ -613,15 +631,17 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
     const row = lesson(req.params.id)
     if (!row) return res.status(404).json({ error: '课次不存在' })
     const requestedIds = Array.isArray(req.body?.userIds) ? req.body.userIds.map(Number) : []
-    const users = requestedIds.length
-      ? requestedIds.map(findUserById).filter((user) => user?.role === 'student')
-      : db.prepare("SELECT * FROM users WHERE role='student' AND disabled=0").all()
+    const users = roster(row,false,true).filter(u=>!requestedIds.length || requestedIds.includes(u.id))
     const materials = db.prepare(`SELECT * FROM lesson_materials WHERE lesson_id = ? AND id IN
       (SELECT max(id) FROM lesson_materials WHERE lesson_id = ? GROUP BY filename)`).all(row.id, row.id)
     if (!materials.length) return res.status(409).json({ error: '本节课还没有课件' })
     const sources = materials.map((item) => ({ path: path.join(materialDir, item.stored_name), filename: item.filename }))
     const results = []
     for (const user of users) {
+      if (req.section) {
+        sectionFor(req.user,req.section.id,true)
+        if (!enrolled(req.section.id,user.id)) continue
+      }
       try { await copyToWorkspace(user.id, sources, row.courseware_path); results.push({ id: user.id, ok: true }) }
       catch (error) { results.push({ id: user.id, ok: false, error: error.message }) }
     }
@@ -637,7 +657,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
     const userIds = [...new Set(ids)]
     const enabled = req.body?.enabled
     if (![true, false, null].includes(enabled)) return res.status(400).json({ error: '请指定是否开放晚交' })
-    const hours = req.body.hours === undefined ? row.late_hours || Number(getCourseSettings().COURSE_LATE_HOURS) : req.body.hours
+    const hours = req.body.hours === undefined ? row.late_hours || Number(courseSettings(row.section_id).COURSE_LATE_HOURS) : req.body.hours
     if (enabled && !validHours(hours)) return res.status(400).json({ error: '晚交时长须为 1–8760 的整数小时' })
     const time = now()
     db.exec('BEGIN IMMEDIATE')
@@ -695,8 +715,8 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
     const row = lesson(req.params.id)
     if (!row) return res.status(404).json({ error: '课次不存在' })
     const submissions = db.prepare(`SELECT s.*,u.username,u.display_name FROM assignment_submissions s
-      JOIN users u ON u.id=s.user_id WHERE s.lesson_id=? AND u.disabled=0 ORDER BY u.username,s.version DESC`).all(row.id)
-    const students = db.prepare("SELECT id,username,display_name FROM users WHERE role='student' AND disabled=0 ORDER BY username").all()
+      JOIN users u ON u.id=s.user_id WHERE s.lesson_id=? ORDER BY u.username,s.version DESC`).all(row.id)
+    const students = roster(row,true)
     const extensionRequests = db.prepare(`SELECT r.*,u.username,u.display_name FROM assignment_extension_requests r
       JOIN users u ON u.id=r.user_id WHERE r.lesson_id=? AND u.disabled=0 ORDER BY r.created_at DESC`).all(row.id)
     const deadlines = new Map(students.map((user) => {
@@ -706,7 +726,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
     res.json({ submissions: submissions.map((item) => submissionView(item, deadlines.get(item.user_id)?.effectiveDeadlineAt, true)),
       extensionRequests: extensionRequests.map(extensionRequestView),
       students: students.map((user) => ({
-        id: user.id, username: user.username, displayName: user.display_name,
+        id: user.id, username: user.username, displayName: user.display_name, former: !!user.former,
         ...lateSubmissionPolicy(row.id, user.id),
         deadlineOverrideAt: deadlines.get(user.id).override?.deadlineAt || null,
         effectiveDeadlineAt: deadlines.get(user.id).effectiveDeadlineAt
@@ -729,7 +749,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
   })
 
   async function buildSubmissionArchive(row, includeRelayLogs, onProgress = () => {}) {
-    const students = db.prepare("SELECT id,username,display_name,new_api_user_id FROM users WHERE role='student' AND disabled=0 ORDER BY username").all()
+    const students = roster(row,true)
     const runId = randomUUID()
     const fallbackRoot = path.join(exportDir, `fallback-${runId}`)
     const partsRoot = path.join(exportDir, `parts-run-${runId}`)
@@ -744,12 +764,12 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
       return {
         user, item, prefix: safeName(`${user.username}-${user.display_name}`),
         effectiveDeadlineAt: effectiveDeadline(row.id, user.id, row.deadline_at),
-        startAt: previous ? (effectiveDeadline(previous.id, user.id, previous.deadline_at) || previous.created_at) : row.created_at,
+        startAt: Math.max(user.joined_at || 0,previous ? (effectiveDeadline(previous.id, user.id, previous.deadline_at) || previous.created_at) : row.created_at),
         endAt: item?.created_at || exportedAt,
         outputDir: relayRoot ? path.join(relayRoot, `${user.id}`) : null
       }
     })
-    const relayWindows = plans.filter(({ user }) => user.new_api_user_id).map((plan) => ({
+    const relayWindows = plans.filter(({ user }) => user.new_api_user_id && !user.former).map((plan) => ({
       userId: plan.user.new_api_user_id, startAt: plan.startAt, endAt: plan.endAt, outputDir: plan.outputDir
     }))
     let reportPath
@@ -777,6 +797,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
             item.admin_note || '', item.private_note || '', '采用最新冻结快照']
         } else {
           try {
+            if (row.section_id && (!enrolled(row.section_id,user.id) || db.prepare('SELECT archived FROM sections WHERE id=?').get(row.section_id)?.archived)) throw new Error('仅保留历史提交')
             const destination = path.join(fallbackRoot, prefix)
             const copied = await copyFromWorkspace(user.id, row.assignment_path, destination,
               { maxBytes: row.max_bytes, maxFiles: row.max_files }, ignored(row))
@@ -932,12 +953,13 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
       updateSubmissionExportProgress(job, { phase: 'collecting', completed: 0, total: 0 })
       try {
         saveExportJob(job)
-        if (job.kind === 'snapshot') {
+        if (job.kind === 'snapshot' || job.sectionId) {
           const actor = findUserById(job.actorId)
           if (!actor || actor.role !== 'admin' || actor.disabled) throw new Error('创建快照的管理员账号已不可用，请由有效管理员重新创建任务')
         }
         const current = lesson(job.lessonId)
-        if (!current) throw new Error('课次已不存在')
+        if (!current || (current.section_id ?? null)!==(job.sectionId ?? null)) throw new Error('课次已不存在或归属改变')
+        if (job.sectionId) sectionFor(findUserById(job.actorId),job.sectionId,true)
         const result = await buildSubmissionArchive(current, job.includeRelayLogs, (progress) => updateSubmissionExportProgress(job, progress))
         job.archive = result.archive
         job.filename = result.filename
@@ -973,7 +995,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
     const existing = [...submissionExportJobs.values()].find((job) => job.key === key && ['scheduled', 'queued', 'running'].includes(job.status))
     if (existing) return existing
     const job = {
-      id: randomUUID(), kind, actorId, includeRelayLogs, status: 'scheduled', archive: null, filename: null, error: null,
+      id: randomUUID(), kind, actorId, sectionId: row.section_id, includeRelayLogs, status: 'scheduled', archive: null, filename: null, error: null,
       createdAt: Date.now(), startedAt: Date.now(), updatedAt: Date.now(), key, lessonId: row.id, downloads: 0,
       scheduledAt: options.scheduledAt || Date.now(),
       progress: { phase: 'queued', tasks: {}, percent: null, etaSeconds: null }
@@ -986,7 +1008,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
 
   router.get('/admin/course/export-snapshots', auth, adminOnly, (req, res) => {
     pruneSubmissionExportJobs()
-    const snapshots = [...submissionExportJobs.values()].filter((job) => job.kind === 'snapshot')
+    const snapshots = [...submissionExportJobs.values()].filter((job) => job.kind === 'snapshot' && (job.sectionId ?? null)===(req.section?.id ?? null))
       .sort((a, b) => b.createdAt - a.createdAt).map(publicSubmissionExportJob)
     res.json({ snapshots, retentionDays: 7 })
   })
@@ -1005,6 +1027,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
 
   router.delete('/admin/course/export-snapshots/:jobId', auth, adminOnly, (req, res) => {
     const job = submissionExportJobs.get(req.params.jobId)
+    if (job) check((job.sectionId ?? null)===(req.section?.id ?? null))
     if (!job || job.kind !== 'snapshot') return res.status(404).json({ error: '快照任务不存在或已过期' })
     if (!['scheduled', 'queued'].includes(job.status)) return res.status(409).json({ error: '只能取消尚未开始的任务' })
     job.status = 'cancelled'
@@ -1026,6 +1049,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
   router.get('/admin/course/exports/:jobId', auth, adminOnly, (req, res) => {
     pruneSubmissionExportJobs()
     const job = submissionExportJobs.get(req.params.jobId)
+    if (job) check((job.sectionId ?? null)===(req.section?.id ?? null))
     if (!job) return res.status(404).json({ error: '导出任务不存在或已过期' })
     res.json(publicSubmissionExportJob(job))
   })
@@ -1033,6 +1057,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
   router.get('/admin/course/exports/:jobId/download', auth, adminOnly, (req, res, next) => {
     pruneSubmissionExportJobs()
     const job = submissionExportJobs.get(req.params.jobId)
+    if (job) check((job.sectionId ?? null)===(req.section?.id ?? null))
     if (!job) return res.status(404).json({ error: '导出任务不存在或已过期' })
     if (job.status !== 'done' || !job.archive) return res.status(409).json({ error: '导出尚未完成' })
     if (!fs.existsSync(job.archive)) return res.status(404).json({ error: '导出文件已不存在，请重新导出' })
@@ -1047,13 +1072,17 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
     const row = lesson(req.params.id)
     if (!row) return res.status(404).json({ error: '课次不存在' })
     if (req.query.includeRelayLogs === '1') {
+      check(req.user.role==='admin' && !req.section?.archived ,'仅正式环境的管理员可导出对话')
       const job = startSubmissionExport(row, true, req.user.id)
       return res.status(202).json(publicSubmissionExportJob(job))
     }
     try {
       const result = await buildSubmissionArchive(row, false)
       audit(req.user.id, 'admin.submissions_downloaded', null, result.details)
-      res.download(result.archive, result.filename, () => fs.rm(result.archive, { force: true }, () => {}))
+      res.download(result.archive, result.filename, (error) => {
+        fs.rm(result.archive, {force:true},()=>{})
+        if (error && !res.headersSent) res.status(500).json({error:'作业文件发送失败'})
+      })
     } catch (error) {
       res.status(500).json({ error: error.message || '导出失败' })
     }
@@ -1087,7 +1116,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
       WHERE id=? AND status='pending'`).run(status, responseNote, req.user.id, reviewedAt, approvedDeadlineAt, request.id)
     if (allowLateSubmission) {
       const row = lesson(request.lesson_id)
-      savePersonalLateHours(row, request.user_id, row.late_hours || Number(getCourseSettings().COURSE_LATE_HOURS), reviewedAt)
+      savePersonalLateHours(row, request.user_id, row.late_hours || Number(courseSettings(row.section_id).COURSE_LATE_HOURS), reviewedAt)
     }
     if (status === 'approved') recalculateLate(request.lesson_id, request.user_id)
     audit(req.user.id, `admin.extension_${status}`, request.user_id,
@@ -1100,7 +1129,7 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
     const submission = db.prepare('SELECT * FROM assignment_submissions WHERE id = ?').get(Number(req.params.id))
     if (!submission) return res.status(404).json({ error: '提交记录不存在' })
     const adminNote = String(req.body?.adminNote || '').trim()
-    if (adminNote.length > 1000) return res.status(400).json({ error: '管理员评语最多 1000 个字符' })
+    if (adminNote.length > 1000) return res.status(400).json({ error: '教师评语最多 1000 个字符' })
     const adminNoteAt = adminNote ? now() : null
     db.prepare('UPDATE assignment_submissions SET admin_note = ?, admin_note_by = ?, admin_note_at = ? WHERE id = ?')
       .run(adminNote, adminNote ? req.user.id : null, adminNoteAt, submission.id)
@@ -1134,12 +1163,16 @@ export function courseRouter({ auth, adminOnly, readyStudent, audit }) {
   router.post('/admin/course/lessons/:id/collect', auth, adminOnly, async (req, res) => {
     const row = lesson(req.params.id)
     if (!row) return res.status(404).json({ error: '课次不存在' })
-    const users = db.prepare("SELECT * FROM users WHERE role='student' AND disabled=0 ORDER BY username").all()
-    const root = path.join(exportDir, `collect-${row.id}-${Date.now()}`)
+    const users = roster(row)
+    const root = path.join(exportDir, `collect-${row.id}-${randomUUID()}`)
     fs.mkdirSync(root, { recursive: true, mode: 0o700 })
     const results = []
     for (const user of users) {
       try {
+        if (req.section) {
+          sectionFor(req.user,req.section.id,true)
+          if (!enrolled(req.section.id,user.id)) continue
+        }
         const destination = path.join(root, safeName(`${user.username}-${user.display_name}`))
         const copied = await copyFromWorkspace(user.id, row.assignment_path, destination, { maxBytes: row.max_bytes, maxFiles: row.max_files }, ignored(row))
         results.push({ id: user.id, username: user.username, ok: true, ...copied })

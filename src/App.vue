@@ -1,6 +1,6 @@
 <script setup>
 import { computed, provide, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { api } from './api.js'
+import { api, selectSection } from './api.js'
 const StudentDashboard=defineAsyncComponent(()=>import('./components/StudentDashboard.vue'))
 const StudentModelUsage=defineAsyncComponent(()=>import('./components/StudentModelUsage.vue'))
 const AdminDashboard=defineAsyncComponent(()=>import('./components/AdminDashboard.vue'))
@@ -29,6 +29,7 @@ provide('active',active)
 let requestVersion = 0
 function select(id) {
   currentId.value=id
+  selectSection(id)
   if (user.value && id) sessionStorage.setItem('group:'+user.value.id,String(id))
 }
 function navigate(page,id) {
@@ -89,7 +90,7 @@ function defaultSection(userValue = user.value) {
 
 function restoreSection(userValue) {
   const allowed = userValue.role !== 'student'
-    ? ['manage',...(userValue.role==='admin'?['course']:[]),...(userValue.role==='admin'?['teamwork']:[]),'public-resources',...(userValue.role==='admin'&&!demo.value?['operations']:[])]
+    ? ['course','manage',...(userValue.role==='admin'?['teamwork']:[]),'public-resources',...(userValue.role==='admin'&&!demo.value?['operations']:[])]
     : ['workspace','course','public-resources','model-usage',...(userValue.teamworkEnabled?['teamwork']:[])]
   if (!allowed.includes(section.value)) section.value = defaultSection(userValue)
 }
@@ -219,7 +220,7 @@ onMounted(() => {
           <button :class="{active:section==='workspace'}" @click="navigate('workspace')">实验工作区</button>
           <button :class="{active:section==='model-usage'}" @click="navigate('model-usage')">模型与用量</button>
         </template>
-        <button v-if="admin || !staff" :class="{active:section==='course'}" @click="navigate('course')">{{ staff?'课程与作业':'课程资料' }}</button>
+        <button :class="{active:section==='course'}" @click="navigate('course')">{{ staff?'课程与作业':'课程资料' }}</button>
         <button v-if="admin || user.teamworkEnabled" :class="{active:section==='teamwork'}" @click="navigate('teamwork')">{{ staff?'团队管理':'团队协作' }}</button>
         <button :class="{ active: section === 'public-resources' }" @click="openPublicResources">公共素材</button>
       </nav>
@@ -240,8 +241,6 @@ onMounted(() => {
     <StudentModelUsage v-else-if="!staff && !demo && section==='model-usage'" @notify="notify" />
     <Teamwork v-else-if="section==='teamwork' && (admin || user.teamworkEnabled)" :user="user" :admin="admin" @notify="notify" @revoked="teamworkRevoked" />
     <p v-else-if="loadingGroups" class="dashboard">正在加载班级…</p>
-    <AdminCourse v-else-if="admin && section==='course'" @notify="notify" />
-    <StudentCourse v-else-if="!staff" @notify="notify" />
     <template v-else>
       <div v-if="active" class="class-strip">
         <select :value="currentId" aria-label="当前教学班" @change="select(Number($event.target.value))">
@@ -253,6 +252,11 @@ onMounted(() => {
         <div v-if="active.announcement" class="class-notice"><b>班级公告</b> {{ active.announcement }}</div>
       </div>
       <SectionManager v-if="staff && section==='manage'" :key="currentId" @notify="notify" @refresh="refresh" @navigate="navigate"/>
+      <div v-else-if="!active" class="dashboard course-empty">{{ admin?'请先到教学班管理创建班级。':'暂无可查看的教学班，请联系管理员分班。' }}</div>
+      <div v-else :key="currentId" :class="{'past-class':archived}">
+        <AdminCourse v-if="staff" @notify="notify" />
+        <StudentCourse v-else @notify="notify" />
+      </div>
     </template>
   </div>
 

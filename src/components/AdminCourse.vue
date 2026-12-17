@@ -1,4 +1,7 @@
 <script setup>
+import { inject } from 'vue'
+import { scoped } from '../api.js'
+const archived=inject('archived'),demo=inject('demo')
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, formatTime } from '../api.js'
 import TeamAssignments from './TeamAssignments.vue'
@@ -38,7 +41,9 @@ let snapshotTimer = null
 let snapshotPolling = false
 let relayExportTimer = null
 let relayExportDisposed = false
-const relayExportStorageKey = 'course-submission-export'
+const platformAdmin=inject('admin'), active=inject('active'), groups=inject('groups')
+const canAudit = computed(()=>platformAdmin.value && !demo.value && !archived.value)
+const relayExportStorageKey = 'course-submission-export:'+active.value.id
 
 function rememberRelayExport() {
   try {
@@ -66,20 +71,22 @@ const latestByStudent = computed(() => {
   for (const item of submissions.value) if (!result.has(item.userId)) result.set(item.userId, item)
   return result
 })
+const expectedStudents=computed(()=>students.value.filter(u=>!u.former))
 const submissionStats = computed(() => ({
-  total: students.value.length,
-  onTime: students.value.filter((student) => (latestByStudent.value.get(student.id)?.status || 'missing') === 'on_time').length,
-  approvedExtension: students.value.filter((student) => latestByStudent.value.get(student.id)?.status === 'approved_extension').length,
-  late: students.value.filter((student) => latestByStudent.value.get(student.id)?.status === 'late').length,
-  missing: students.value.filter((student) => !latestByStudent.value.has(student.id)).length
+  total: expectedStudents.value.length,
+  onTime: expectedStudents.value.filter((student) => (latestByStudent.value.get(student.id)?.status || 'missing') === 'on_time').length,
+  approvedExtension: expectedStudents.value.filter((student) => latestByStudent.value.get(student.id)?.status === 'approved_extension').length,
+  late: expectedStudents.value.filter((student) => latestByStudent.value.get(student.id)?.status === 'late').length,
+  missing: expectedStudents.value.filter((student) => !latestByStudent.value.has(student.id)).length
 }))
 const submissionRows = computed(() => students.value.map((user) => ({ ...user, latest: latestByStudent.value.get(user.id) || null,
   status: latestByStudent.value.get(user.id)?.status || 'missing',
   history: submissions.value.filter((item) => item.userId === user.id),
   extensionRequests: extensionRequests.value.filter((item) => item.userId === user.id) })).filter((row) => {
+  if ((submissionFilter.value==='former') !== !!row.former) return false
   const term = submissionSearch.value.trim().toLowerCase()
   if (term && !row.username.toLowerCase().includes(term) && !row.displayName.toLowerCase().includes(term)) return false
-  if (submissionFilter.value !== 'all' && row.status !== submissionFilter.value) return false
+  if (submissionFilter.value !== 'all' && submissionFilter.value !== 'former' && row.status !== submissionFilter.value) return false
   return true
 }))
 const submissionPages = computed(() => Math.max(1, Math.ceil(submissionRows.value.length / submissionPageSize)))
@@ -192,7 +199,7 @@ async function uploadMaterials(lesson, event) {
   busy.value = true
   try {
     for (const file of files) {
-      const response = await fetch(`/lab-api/admin/course/lessons/${lesson.id}/materials`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file })
+      const response = await fetch(scoped(`/lab-api/admin/course/lessons/${lesson.id}/materials`), { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file })
       if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `上传失败（${response.status}）`)
     }
     input.value = ''
@@ -230,7 +237,7 @@ async function deleteMaterial(file) {
 }
 
 async function distribute(lesson) {
-  if (!window.confirm(`将本节最新版课件覆盖分发到所有正常学生的 /workspace/${lesson.coursewarePath}？`)) return
+  if (!window.confirm(`将本节最新版课件覆盖分发到本班在读学生的 /workspace/${lesson.coursewarePath}？`)) return
   busy.value = true
   try {
     const result = await api(`/lab-api/admin/course/lessons/${lesson.id}/distribute`, { method: 'POST', body: {} })
@@ -274,7 +281,7 @@ async function pollRelayExport(jobId) {
       clearRelayExportTimer()
       if (!relayExport.value.downloadStarted) {
         relayExport.value.downloadStarted = true
-        window.location.href = result.downloadUrl
+        window.location.href = scoped(result.downloadUrl)
       }
       rememberRelayExport()
       return
@@ -470,7 +477,7 @@ async function saveSubmissionNote() {
     const index = submissions.value.findIndex((item) => item.id === editor.id)
     if (index >= 0) submissions.value[index] = { ...submissions.value[index], ...updated }
     reviewEditor.value = null
-    emit('notify', updated.adminNote ? '管理员评语已保存' : '管理员评语已清空')
+    emit('notify', updated.adminNote ? '教师评语已保存' : '教师评语已清空')
   } catch (error) { emit('notify', error.message, 'error') }
   finally { busy.value = false }
 }
@@ -565,14 +572,15 @@ async function removeSubmission(item) {
 }
 
 function collect(lesson) {
-  if (!window.confirm(`立即从所有正常学生的 /workspace/${lesson.assignmentPath} 收取当前内容？`)) return
+  if (!window.confirm(`立即从本班在读学生的 /workspace/${lesson.assignmentPath} 收取当前内容？`)) return
   const form = document.createElement('form')
-  form.method = 'POST'; form.action = `/lab-api/admin/course/lessons/${lesson.id}/collect`; form.style.display = 'none'
+  form.method = 'POST'; form.action = scoped(`/lab-api/admin/course/lessons/${lesson.id}/collect`); form.style.display = 'none'
   document.body.appendChild(form); form.submit(); form.remove()
 }
 
 onMounted(() => {
   load()
+  if(!canAudit.value) return
   void pollSnapshots()
   try {
     const saved = JSON.parse(sessionStorage.getItem(relayExportStorageKey) || 'null')
@@ -588,39 +596,40 @@ onUnmounted(() => { relayExportDisposed = true; clearRelayExportTimer(); window.
 <template>
   <main class="dashboard course-admin">
     <section class="admin-heading">
-      <div><p class="eyebrow">COURSE & ASSIGNMENTS</p><h1>课程与作业</h1><p>按课次发布资料、约定作业路径并收取成果。</p></div>
-      <button class="button primary" @click="editLesson()">＋ 新建课次</button>
+      <div><p class="eyebrow">COURSE & ASSIGNMENTS</p><h1>课程与作业</h1><p>管理本班课件、作业与反馈。</p></div>
+      <button v-if="!archived" class="button primary" @click="editLesson()">＋ 新建课次</button>
     </section>
     <div class="course-assignment-columns">
       <TeamAssignments admin @notify="(...args) => emit('notify', ...args)" />
       <section class="individual-assignments" aria-label="个人作业">
-        <form class="course-name-card" @submit.prevent="saveCourse">
-          <label><span>课程名称</span><input v-model.trim="courseName" maxlength="100" required></label>
+        <form v-if="!archived" class="course-name-card" @submit.prevent="saveCourse">
+          <label><span>课程名称</span><input :disabled="!platformAdmin" v-model.trim="courseName" maxlength="100" required></label>
           <label><span>默认晚交</span><select v-model="courseLateEnabled"><option :value="true">开放</option><option :value="false">关闭</option></select></label>
           <label><span>默认时长（小时）</span><input v-model.number="courseLateHours" type="number" min="1" max="8760" required></label>
           <button class="button secondary compact" :disabled="busy">保存课程设置</button>
         </form>
         <p v-if="!lessons.length" class="course-empty">还没有课次，请创建第一节课。</p>
         <section v-for="lesson in lessons" :key="lesson.id" class="admin-lesson-card">
-          <header><div><span>第 {{ lesson.position || lesson.id }} 课 · {{ lesson.published ? '学生可见' : '草稿' }}</span><h2>{{ lesson.title }}</h2></div><div class="row-actions"><button @click="editLesson(lesson)">编辑</button><button @click="togglePublish(lesson)">{{ lesson.published ? '隐藏' : '发布' }}</button><button class="danger-text" @click="removeLesson(lesson)">删除</button></div></header>
+          <header><div><span>第 {{ lesson.position || lesson.id }} 课 · {{ lesson.published ? '学生可见' : '草稿' }}</span><h2>{{ lesson.title }}</h2></div><div class="row-actions"><button v-if="!archived" @click="editLesson(lesson)">编辑</button><button v-if="!archived" @click="togglePublish(lesson)">{{ lesson.published ? '隐藏' : '发布' }}</button><button v-if="!archived" class="danger-text" @click="removeLesson(lesson)">删除</button></div></header>
           <div class="lesson-meta"><span>课件目录 <code>/workspace/{{ lesson.coursewarePath }}</code></span><span>作业路径 <code>/workspace/{{ lesson.assignmentPath }}</code></span><span>截止 {{ lesson.deadlineAt ? formatTime(lesson.deadlineAt) : '不限' }}</span></div>
           <div class="material-admin">
             <div class="material-manager">
-              <p v-if="!currentMaterials(lesson).length" class="muted">暂无课件，请从下方选择文件上传。</p>
+              <p v-if="!currentMaterials(lesson).length" class="muted">暂无课件。</p>
               <div v-for="file in currentMaterials(lesson)" :key="file.id" class="material-row">
                 <div><strong>{{ file.filename }}</strong><small>当前版本 v{{ file.version }} · {{ Math.ceil(file.size / 1024) }} KB · {{ formatTime(file.createdAt) }}</small></div>
-                <span><a :href="`/lab-api/admin/course/materials/${file.id}/download`">下载</a><button @click="renameMaterial(file)">重命名</button><button class="danger-text" @click="deleteMaterial(file)">删除</button></span>
+                <span><a :href="scoped(`/lab-api/admin/course/materials/${file.id}/download`)">下载</a><button v-if="!archived" @click="renameMaterial(file)">重命名</button><button v-if="!archived" class="danger-text" @click="deleteMaterial(file)">删除</button></span>
               </div>
-              <details v-if="olderMaterials(lesson).length"><summary>查看 {{ olderMaterials(lesson).length }} 个历史版本</summary><div v-for="file in olderMaterials(lesson)" :key="file.id" class="material-history"><span>{{ file.filename }} · v{{ file.version }} · {{ formatTime(file.createdAt) }}</span><a :href="`/lab-api/admin/course/materials/${file.id}/download`">下载</a></div></details>
+              <details v-if="olderMaterials(lesson).length"><summary>查看 {{ olderMaterials(lesson).length }} 个历史版本</summary><div v-for="file in olderMaterials(lesson)" :key="file.id" class="material-history"><span>{{ file.filename }} · v{{ file.version }} · {{ formatTime(file.createdAt) }}</span><a :href="scoped(`/lab-api/admin/course/materials/${file.id}/download`)">下载</a></div></details>
             </div>
-            <label class="upload-button">选择课件<input type="file" multiple @change="uploadMaterials(lesson, $event)"></label>
-            <button class="button secondary compact" :disabled="busy || !currentMaterials(lesson).length" @click="distribute(lesson)">覆盖分发到全部 workspace</button>
+            <label v-if="!archived" class="upload-button">选择课件<input type="file" multiple @change="uploadMaterials(lesson, $event)"></label>
+            <button class="button secondary compact" v-if="!archived" :disabled="busy || !currentMaterials(lesson).length" @click="distribute(lesson)">分发到本班工作区</button>
+            <button v-if="!archived" class="button secondary compact" @click="collect(lesson)">收取本班工作区</button>
             <button class="button secondary compact submission-review-button" @click="viewSubmissions(lesson)">查看提交<span v-if="lesson.pendingExtensionCount" class="pending-badge">{{ lesson.pendingExtensionCount }} 条延期待审批</span></button>
-            <a class="button primary compact" :href="`/lab-api/admin/course/lessons/${lesson.id}/submissions/download`">下载作业汇总 ZIP</a>
-            <button class="button secondary compact" :disabled="relayExportActive(lesson)" @click="exportRelayLogs(lesson)">{{ relayExportActive(lesson) ? '导出中…' : '导出作业&对话记录 ZIP' }}</button>
-            <button class="button secondary compact" :disabled="snapshotActive(lesson)" @click="snapshotEditor = { lesson, mode: 'now', time: '' }">准备导出快照</button>
+            <a class="button primary compact" :href="scoped(`/lab-api/admin/course/lessons/${lesson.id}/submissions/download`)">下载作业汇总 ZIP</a>
+            <button class="button secondary compact" v-if="canAudit" :disabled="relayExportActive(lesson)" @click="exportRelayLogs(lesson)">{{ relayExportActive(lesson) ? '导出中…' : '导出作业&对话记录 ZIP' }}</button>
+            <button class="button secondary compact" v-if="canAudit" :disabled="snapshotActive(lesson)" @click="snapshotEditor = { lesson, mode: 'now', time: '' }">准备导出快照</button>
           </div>
-          <div class="course-export-snapshot">
+          <div v-if="canAudit" class="course-export-snapshot">
             <strong>{{ snapshotStatus(latestSnapshot(lesson)) }}</strong>
             <small v-if="snapshotConnectionError">快照状态连接暂时中断，正在重试。</small>
             <template v-if="latestSnapshot(lesson)">
@@ -662,10 +671,9 @@ onUnmounted(() => { relayExportDisposed = true; clearRelayExportTimer(); window.
       <label><span>标题</span><input v-model.trim="editing.title" maxlength="100" required></label>
       <label><span>课次介绍</span><textarea v-model="editing.description" rows="3"></textarea></label>
       <label><span>作业说明</span><textarea v-model="editing.assignmentInstructions" rows="4"></textarea></label>
-      <label><span>课件目标目录（/workspace 内）</span><input v-model.trim="editing.coursewarePath"></label>
-      <label><span>标准作业路径（/workspace 内）</span><input v-model.trim="editing.assignmentPath"></label>
+      <p class="muted">工作区的课件与作业目录按班级和课次编号自动分配。</p>
       <div class="form-grid">
-        <label><span>作业晚交规则</span><select v-model="editing.lateMode"><option value="inherit">沿用课程（{{ savedCoursePolicy.enabled ? '截止后开放 ' + savedCoursePolicy.hours + ' 小时' : '关闭' }}）</option><option value="open">自定义开放</option><option value="closed">关闭</option></select></label>
+        <label><span>作业晚交规则</span><select v-model="editing.lateMode"><option value="inherit">沿用本班（{{ savedCoursePolicy.enabled ? '截止后开放 ' + savedCoursePolicy.hours + ' 小时' : '关闭' }}）</option><option value="open">自定义开放</option><option value="closed">关闭</option></select></label>
         <label v-if="editing.lateMode === 'open'"><span>有效截止后开放时长（小时）</span><input v-model.number="editing.customHours" type="number" min="1" max="8760" required></label>
       </div>
       <div class="form-grid"><label><span>截止时间</span><input v-model="editing.deadlineLocal" type="datetime-local"></label><label><span>发布状态</span><select v-model="editing.published"><option :value="false">草稿</option><option :value="true">发布</option></select></label></div>
@@ -682,7 +690,7 @@ onUnmounted(() => { relayExportDisposed = true; clearRelayExportTimer(); window.
         <header><div><p class="overline">EXTENSION REQUESTS</p><h3>待审批延期</h3></div><strong>{{ pendingExtensionRequests.length }}</strong></header>
         <article v-for="request in pendingExtensionRequests" :key="request.id">
           <div><h4>{{ request.displayName }} <small>@{{ request.username }}</small></h4><p>{{ request.reason }}</p><small>申请追加 {{ request.requestedHours }} 小时 · {{ formatTime(request.baseDeadlineAt) }} → {{ formatTime(request.requestedDeadlineAt) }} · 申请于 {{ formatTime(request.createdAt) }}</small></div>
-          <div class="extension-review-actions"><button class="button secondary compact" :disabled="busy" @click="reviewExtension(request, 'rejected')">拒绝</button><button class="button secondary compact" :disabled="busy" @click="reviewExtension(request, 'rejected', true)">拒绝但允许晚交</button><button class="button primary compact" :disabled="busy || request.requestedDeadlineAt <= Date.now()" :title="request.requestedDeadlineAt <= Date.now() ? '目标截止时间已经过去' : ''" @click="reviewExtension(request, 'approved')">批准</button><button class="button secondary compact" :disabled="busy" @click="editExtensionDeadline(request)">自定义延期时间并批准</button></div>
+          <div v-if="!archived" class="extension-review-actions"><button class="button secondary compact" :disabled="busy" @click="reviewExtension(request, 'rejected')">拒绝</button><button class="button secondary compact" :disabled="busy" @click="reviewExtension(request, 'rejected', true)">拒绝但允许晚交</button><button class="button primary compact" :disabled="busy || request.requestedDeadlineAt <= Date.now()" :title="request.requestedDeadlineAt <= Date.now() ? '目标截止时间已经过去' : ''" @click="reviewExtension(request, 'approved')">批准</button><button class="button secondary compact" :disabled="busy" @click="editExtensionDeadline(request)">自定义延期时间并批准</button></div>
         </article>
       </section>
       <details v-if="reviewedExtensionRequests.length" class="extension-review-history">
@@ -691,23 +699,24 @@ onUnmounted(() => { relayExportDisposed = true; clearRelayExportTimer(); window.
           <div><h4>{{ request.displayName }} <small>@{{ request.username }}</small><em :class="request.status">{{ extensionStatus(request) }}</em></h4><p>{{ request.reason }}</p><small>申请追加 {{ request.requestedHours }} 小时 · 申请截止 {{ formatTime(request.requestedDeadlineAt) }}<template v-if="request.approvedDeadlineAt"> · 批准截止 {{ formatTime(request.approvedDeadlineAt) }}</template><template v-if="request.reviewedAt"> · 审批于 {{ formatTime(request.reviewedAt) }}</template></small><p v-if="request.responseNote" class="review-response">老师说明：{{ request.responseNote }}</p></div>
         </article>
       </details>
-      <p class="submission-fallback-note">作业汇总优先采用学生主动提交的最新快照；未主动提交时，自动从 <code>/workspace/{{ submissionsLesson.assignmentPath }}</code> 回收并标记为 fallback。作业与对话记录 ZIP 按每名学生导出从上次课次有效截止到本次提交（未提交者截至导出时刻）的问答及工具记录，与完整作业放在同一学生目录。流式片段合并为完整回复，相同历史通过引用去重，不打包原始网络请求。</p>
+      <p class="submission-fallback-note">{{archived?'归档班级仅导出已有提交。':'汇总优先使用最新提交，未提交时尝试从本班约定目录回收文件，单独标记并保留未交状态。'}}</p>
       <div class="submission-stats"><button :class="{ active: submissionFilter === 'all' }" @click="submissionFilter = 'all'"><span>全部</span><strong>{{ submissionStats.total }}</strong></button><button :class="{ active: submissionFilter === 'on_time' }" @click="submissionFilter = 'on_time'"><span>正常提交</span><strong>{{ submissionStats.onTime }}</strong></button><button :class="{ active: submissionFilter === 'approved_extension' }" @click="submissionFilter = 'approved_extension'"><span>获批延期提交</span><strong>{{ submissionStats.approvedExtension }}</strong></button><button :class="{ active: submissionFilter === 'late' }" @click="submissionFilter = 'late'"><span>晚交</span><strong>{{ submissionStats.late }}</strong></button><button :class="{ active: submissionFilter === 'missing' }" @click="submissionFilter = 'missing'"><span>未交</span><strong>{{ submissionStats.missing }}</strong></button></div>
-      <div class="submission-toolbar"><div class="search-box"><span>⌕</span><input v-model="submissionSearch" placeholder="搜索姓名或账号"></div><span class="submission-download-actions"><a class="button primary compact" :href="`/lab-api/admin/course/lessons/${submissionsLesson.id}/submissions/download`">下载统一汇总 ZIP</a><button class="button secondary compact" :disabled="relayExportActive(submissionsLesson)" @click="exportRelayLogs(submissionsLesson)">{{ relayExportActive(submissionsLesson) ? '导出中…' : '导出作业&对话记录 ZIP' }}</button></span></div>
-      <div class="late-bulk-actions">
+      <button v-if="students.some(u=>u.former)" class="button secondary compact" @click="submissionFilter='former'">查看转出学生的历史提交</button>
+      <div class="submission-toolbar"><div class="search-box"><span>⌕</span><input v-model="submissionSearch" placeholder="搜索姓名或账号"></div><span class="submission-download-actions"><a class="button primary compact" :href="scoped(`/lab-api/admin/course/lessons/${submissionsLesson.id}/submissions/download`)">下载统一汇总 ZIP</a><button class="button secondary compact" v-if="canAudit" :disabled="relayExportActive(submissionsLesson)" @click="exportRelayLogs(submissionsLesson)">{{ relayExportActive(submissionsLesson) ? '导出中…' : '导出作业&对话记录 ZIP' }}</button></span></div>
+      <div v-if="!archived && submissionFilter!=='former'" class="late-bulk-actions">
         <label><input type="checkbox" :checked="submissionRows.length > 0 && selectedStudents.length === submissionRows.length" :indeterminate="selectedStudents.length > 0 && selectedStudents.length < submissionRows.length" @change="selectFilteredStudents"> 全选筛选结果（{{ submissionRows.length }} 人）</label>
         <button class="button secondary compact" :disabled="busy || !selectedStudents.length" @click="editLateSubmission()">批量设置晚交（{{ selectedStudents.length }} 人）</button>
       </div>
       <div class="submission-roster">
         <template v-for="row in pagedSubmissionRows" :key="row.id">
           <div class="submission-row" :class="{ expanded: expandedStudentId === row.id }">
-            <div class="late-student-select"><input v-model="selectedStudents" type="checkbox" :value="row.id" :aria-label="`选择 ${row.displayName}`"><button class="submission-student" title="查看提交内容" @click="toggleSubmissionPreview(row)"><span>{{ row.displayName.slice(0, 1) }}</span><div><strong>{{ row.displayName }}</strong><small>@{{ row.username }}</small></div></button></div>
+            <div class="late-student-select"><input v-if="!archived && !row.former" v-model="selectedStudents" type="checkbox" :value="row.id" :aria-label="`选择 ${row.displayName}`"><button class="submission-student" title="查看提交内容" @click="toggleSubmissionPreview(row)"><span>{{ row.displayName.slice(0, 1) }}</span><div><strong>{{ row.displayName }}{{row.former?'（已转出）':''}}</strong><small>@{{ row.username }}</small></div></button></div>
             <div v-if="row.latest" class="submission-summary"><strong><em class="submission-status" :class="row.status">{{ submissionStatusLabels[row.status] }}</em> · v{{ row.latest.version }} · {{ row.latest.standardPath ? '标准路径' : '自选路径' }} <em v-if="row.latest.size === 0">空提交</em></strong><small>{{ row.latest.fileCount }} 个文件 · {{ formatBytes(row.latest.size) }} · {{ formatTime(row.latest.createdAt) }}</small><small>有效截止：{{ row.effectiveDeadlineAt ? formatTime(row.effectiveDeadlineAt) : '不限' }}<em v-if="row.deadlineOverrideAt" class="deadline-override-badge">个人调整</em><em v-if="row.lateSubmissionUntil || row.personalLateHours === 0 || row.lateSubmissionAllowed" class="deadline-override-badge">{{ row.personalLateHours === 0 ? '个人已关闭晚交' : row.lateSubmissionUntil ? '晚交至 ' + formatTime(row.lateSubmissionUntil) : '已开放晚交' }}</em></small><code>/workspace/{{ row.latest.sourcePath }}</code><p v-if="row.latest.note" class="submission-note-preview">学生备注：{{ row.latest.note }}</p><p v-if="row.latest.adminNote" class="admin-note-preview">教师评语：{{ row.latest.adminNote }}</p><p v-if="row.latest.privateNote" class="private-note-preview">私有备注：{{ row.latest.privateNote }}</p></div>
             <div v-else class="submission-summary missing"><strong><em class="submission-status missing">未交</em></strong><small>下载汇总时将尝试约定路径 fallback</small><small>有效截止：{{ row.effectiveDeadlineAt ? formatTime(row.effectiveDeadlineAt) : '不限' }}<em v-if="row.deadlineOverrideAt" class="deadline-override-badge">个人调整</em><em v-if="row.lateSubmissionUntil || row.personalLateHours === 0 || row.lateSubmissionAllowed" class="deadline-override-badge">{{ row.personalLateHours === 0 ? '个人已关闭晚交' : row.lateSubmissionUntil ? '晚交至 ' + formatTime(row.lateSubmissionUntil) : '已开放晚交' }}</em></small></div>
-            <div class="submission-row-actions"><button :disabled="busy" @click="editLateSubmission(row)">设置晚交</button><button @click="editStudentDeadline(row)">调整截止</button><button v-if="row.latest" class="review-note-button" @click="editSubmissionNote(row.latest)">{{ row.latest.adminNote ? '改评语' : '写评语' }}</button><button v-if="row.latest" class="private-note-button" @click="editPrivateNote(row.latest)">{{ row.latest.privateNote ? '改备注' : '写备注' }}</button><a v-if="row.latest" :href="`/lab-api/course/submissions/${row.latest.id}/download`">下载</a><button v-if="row.latest" class="danger-text" @click="removeSubmission(row.latest)">删除</button><button @click="toggleSubmissionPreview(row)">{{ expandedStudentId === row.id ? '收起' : '详情' }}</button></div>
+            <div class="submission-row-actions"><button :disabled="busy" v-show="!archived && !row.former" @click="editLateSubmission(row)">设置晚交</button><button v-show="!archived && !row.former" @click="editStudentDeadline(row)">调整截止</button><button v-if="row.latest" class="review-note-button" v-show="!archived && !row.former" @click="editSubmissionNote(row.latest)">{{ row.latest.adminNote ? '改评语' : '写评语' }}</button><button v-if="row.latest" class="private-note-button" v-show="!archived && !row.former" @click="editPrivateNote(row.latest)">{{ row.latest.privateNote ? '改备注' : '写备注' }}</button><a v-if="row.latest" :href="scoped(`/lab-api/course/submissions/${row.latest.id}/download`)">下载</a><button v-if="row.latest && platformAdmin && !archived" class="danger-text" @click="removeSubmission(row.latest)">删除</button><button @click="toggleSubmissionPreview(row)">{{ expandedStudentId === row.id ? '收起' : '详情' }}</button></div>
           </div>
           <div v-if="expandedStudentId === row.id" class="submission-preview">
-            <template v-if="row.latest"><p v-if="row.latest.note" class="submission-note-detail"><strong>学生提交备注</strong>{{ row.latest.note }}</p><div class="submission-review-summary" :class="{ empty: !row.latest.adminNote }"><div><strong>管理员评语 · 学生可见</strong><p>{{ row.latest.adminNote || '尚未填写评语。' }}</p><small v-if="row.latest.adminNoteAt">更新于 {{ formatTime(row.latest.adminNoteAt) }}</small></div><button class="button secondary compact" @click="editSubmissionNote(row.latest)">{{ row.latest.adminNote ? '修改评语' : '填写评语' }}</button></div><div class="submission-private-summary" :class="{ empty: !row.latest.privateNote }"><div><strong>教师私有备注 · 仅管理员可见</strong><p>{{ row.latest.privateNote || '尚未填写私有备注。' }}</p><small v-if="row.latest.privateNoteAt">更新于 {{ formatTime(row.latest.privateNoteAt) }}</small></div><button class="button secondary compact" @click="editPrivateNote(row.latest)">{{ row.latest.privateNote ? '修改备注' : '填写备注' }}</button></div><div class="preview-heading"><strong>最新提交内容</strong><span>{{ previewLoading ? '正在读取…' : `${previewFiles.length} 项` }}</span></div><div v-if="!previewLoading" class="preview-file-list"><div v-for="file in previewFiles" :key="file.path"><code>{{ file.path }}</code><span>{{ formatBytes(file.size) }}</span></div><p v-if="!previewFiles.length">快照中没有可预览的普通文件</p></div><p v-if="previewTruncated" class="preview-warning">文件较多，此处只显示前 2,000 项；下载快照可查看全部。</p><details v-if="row.history.length > 1"><summary>历史提交（{{ row.history.length - 1 }}）</summary><div v-for="item in row.history.slice(1)" :key="item.id" class="submission-history-review"><a :href="`/lab-api/course/submissions/${item.id}/download`">v{{ item.version }} · {{ item.fileCount }} 个文件 · {{ formatBytes(item.size) }} · {{ formatTime(item.createdAt) }}<small v-if="item.note">学生备注：{{ item.note }}</small><small v-if="item.adminNote">教师评语：{{ item.adminNote }}</small><small v-if="item.privateNote" class="private-note-text">私有备注：{{ item.privateNote }}</small></a><span><button @click="editSubmissionNote(item)">{{ item.adminNote ? '改评语' : '写评语' }}</button><button class="private-note-button" @click="editPrivateNote(item)">{{ item.privateNote ? '改备注' : '写备注' }}</button></span></div></details></template>
+            <template v-if="row.latest"><p v-if="row.latest.note" class="submission-note-detail"><strong>学生提交备注</strong>{{ row.latest.note }}</p><div class="submission-review-summary" :class="{ empty: !row.latest.adminNote }"><div><strong>教师评语 · 学生可见</strong><p>{{ row.latest.adminNote || '尚未填写评语。' }}</p><small v-if="row.latest.adminNoteAt">更新于 {{ formatTime(row.latest.adminNoteAt) }}</small></div><button class="button secondary compact" v-show="!archived && !row.former" @click="editSubmissionNote(row.latest)">{{ row.latest.adminNote ? '修改评语' : '填写评语' }}</button></div><div class="submission-private-summary" :class="{ empty: !row.latest.privateNote }"><div><strong>教师私有备注 · 仅教学人员可见</strong><p>{{ row.latest.privateNote || '尚未填写私有备注。' }}</p><small v-if="row.latest.privateNoteAt">更新于 {{ formatTime(row.latest.privateNoteAt) }}</small></div><button class="button secondary compact" v-show="!archived && !row.former" @click="editPrivateNote(row.latest)">{{ row.latest.privateNote ? '修改备注' : '填写备注' }}</button></div><div class="preview-heading"><strong>最新提交内容</strong><span>{{ previewLoading ? '正在读取…' : `${previewFiles.length} 项` }}</span></div><div v-if="!previewLoading" class="preview-file-list"><div v-for="file in previewFiles" :key="file.path"><code>{{ file.path }}</code><span>{{ formatBytes(file.size) }}</span></div><p v-if="!previewFiles.length">快照中没有可预览的普通文件</p></div><p v-if="previewTruncated" class="preview-warning">文件较多，此处只显示前 2,000 项；下载快照可查看全部。</p><details v-if="row.history.length > 1"><summary>历史提交（{{ row.history.length - 1 }}）</summary><div v-for="item in row.history.slice(1)" :key="item.id" class="submission-history-review"><a :href="scoped(`/lab-api/course/submissions/${item.id}/download`)">v{{ item.version }} · {{ item.fileCount }} 个文件 · {{ formatBytes(item.size) }} · {{ formatTime(item.createdAt) }}<small v-if="item.note">学生备注：{{ item.note }}</small><small v-if="item.adminNote">教师评语：{{ item.adminNote }}</small><small v-if="item.privateNote" class="private-note-text">私有备注：{{ item.privateNote }}</small></a><span><button v-show="!archived && !row.former" @click="editSubmissionNote(item)">{{ item.adminNote ? '改评语' : '写评语' }}</button><button class="private-note-button" v-show="!archived && !row.former" @click="editPrivateNote(item)">{{ item.privateNote ? '改备注' : '写备注' }}</button></span></div></details></template>
             <p v-else>该学生没有主动提交记录。统一汇总下载时会尝试读取约定作业路径，并在 CSV 中标记结果。</p>
             <div v-if="row.extensionRequests.length" class="admin-extension-history"><strong>延期记录</strong><article v-for="request in row.extensionRequests" :key="request.id"><span>申请追加 {{ request.requestedHours }} 小时 · {{ extensionStatus(request) }} · 申请截止 {{ formatTime(request.requestedDeadlineAt) }}<template v-if="request.approvedDeadlineAt"> · 批准截止 {{ formatTime(request.approvedDeadlineAt) }}</template></span><small>{{ request.reason }}<template v-if="request.responseNote"> · 老师说明：{{ request.responseNote }}</template></small></article></div>
           </div>
@@ -723,7 +732,7 @@ onUnmounted(() => { relayExportDisposed = true; clearRelayExportTimer(); window.
       <strong>作业与对话记录 ZIP 已生成</strong>
       <small v-if="relayExport.details">复用 {{ relayExport.details.reusedStudents || 0 }} 人 · 更新 {{ relayExport.details.updatedStudents || 0 }} 人<template v-if="relayExport.details.wholeArchiveReused"> · 已核对，无变化，直接复用完整 ZIP</template></small>
       <small>文件保留至 {{ formatTime(relayExport.expiresAt) }}，下载中断后可重试。</small>
-      <a class="button secondary compact" :href="relayExport.downloadUrl">重新下载 ZIP</a>
+      <a class="button secondary compact" :href="scoped(relayExport.downloadUrl)">重新下载 ZIP</a>
       <button class="button secondary compact" @click="dismissRelayExport">关闭</button>
     </template>
     <template v-else>
@@ -790,7 +799,7 @@ onUnmounted(() => { relayExportDisposed = true; clearRelayExportTimer(); window.
   <div v-if="reviewEditor" class="modal-backdrop review-editor-backdrop" @mousedown.self="reviewEditor = null">
     <form class="modal-card review-editor-modal" @submit.prevent="saveSubmissionNote">
       <button type="button" class="modal-close" @click="reviewEditor = null">×</button>
-      <p class="overline">TEACHER REVIEW</p><h2>管理员评语</h2>
+      <p class="overline">TEACHER REVIEW</p><h2>教师评语</h2>
       <p class="muted">{{ reviewEditor.displayName }}（@{{ reviewEditor.username }}）· 提交版本 v{{ reviewEditor.version }}</p>
       <label><span>评语（最多 1000 字，留空保存可清除）</span><textarea v-model="reviewEditor.adminNote" rows="8" maxlength="1000" placeholder="填写对本次提交的反馈、评分说明或需要改进的地方"></textarea></label>
       <p class="deadline-editor-hint">评语会显示给学生，并随作业汇总 ZIP 中的 CSV 一并导出。</p>
@@ -804,7 +813,7 @@ onUnmounted(() => { relayExportDisposed = true; clearRelayExportTimer(); window.
       <p class="overline">PRIVATE NOTE</p><h2>教师私有备注</h2>
       <p class="muted">{{ privateNoteEditor.displayName }}（@{{ privateNoteEditor.username }}）· 提交版本 v{{ privateNoteEditor.version }}</p>
       <label><span>私有备注（最多 1000 字，留空保存可清除）</span><textarea v-model="privateNoteEditor.privateNote" rows="8" maxlength="1000" placeholder="仅供教师记录，不会展示给学生"></textarea></label>
-      <p class="private-note-warning">此备注不会发送给学生，只在管理员提交管理界面和教师导出的汇总 CSV 中显示。</p>
+      <p class="private-note-warning">仅管理员和本班任课教师可在提交详情及导出的汇总 CSV 中查看此备注。</p>
       <div class="modal-actions"><button type="button" class="button secondary" @click="privateNoteEditor = null">取消</button><button class="button primary" :disabled="busy">保存备注</button></div>
     </form>
   </div>

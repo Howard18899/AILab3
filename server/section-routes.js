@@ -3,7 +3,7 @@ import path from 'node:path'
 import { db, now, findUserById, findUserByUsername, publicUser, audit } from './db.js'
 import { normalizeUsername, validUsername, hashPassword } from './security.js'
 import { transaction, withTeamLock, member, archiveTeam } from './teams.js'
-import { check, sectionFor, enrolled, teachingOnly, enroll } from './sections.js'
+import { sectionFor, enrolled, enroll, check, teachingOnly, roster } from './sections.js'
 
 function clean(value,n) { return String(value ?? '').trim().slice(0,n) }
 function overview(section,user) {
@@ -81,9 +81,10 @@ export function sectionRouter({auth,adminOnly,cancelExports}) {
   })
   router.get('/sections/:id/roster',...staff,(req,res)=>{
     const s=sectionFor(req.user,req.params.id)
-    const students=db.prepare(`SELECT u.id,u.username,u.display_name displayName,u.disabled,e.joined_at joinedAt,e.left_at leftAt,NULL team
+    const students=db.prepare(`SELECT u.id,u.username,u.display_name displayName,u.disabled,e.joined_at joinedAt,e.left_at leftAt,
+      (SELECT t.name FROM teams t JOIN team_members m ON t.id=m.team_id WHERE t.section_id=e.section_id AND m.user_id=u.id) team
       FROM enrollments e JOIN users u ON u.id=e.user_id WHERE e.section_id=? ORDER BY e.left_at,u.username`).all(s.id)
-    const exemptions=[]
+    const exemptions=db.prepare(`SELECT x.user_id,l.title,l.id FROM lesson_exemptions x JOIN course_lessons l ON l.id=x.lesson_id WHERE l.section_id=?`).all(s.id)
     res.json({students,exemptions})
   })
   router.post('/sections/:id/enroll',...admin,async(req,res)=>{
@@ -101,4 +102,8 @@ export function sectionRouter({auth,adminOnly,cancelExports}) {
     res.json({ok:true})
   })
   return router
+}
+export function setLessonPaths(sectionId,id) {
+  const root='course/'+sectionId+'/'+id
+  db.prepare('UPDATE course_lessons SET courseware_path=?,assignment_path=? WHERE id=?').run(root+'/materials',root+'/homework',id)
 }

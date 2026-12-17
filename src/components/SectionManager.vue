@@ -109,6 +109,7 @@ async function submit(){
       <div class="school-head"><h2>{{group.name}} <small>{{group.term}}</small></h2>
         <div class="bar">
           <button v-if="admin && !group.archived" @click="open('班级设置',group)">班级设置</button>
+          <button @click="emit('navigate','course',group.id)">进入课程 →</button>
         </div>
       </div>
       <p>{{group.description}}</p>

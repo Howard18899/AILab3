@@ -1,4 +1,7 @@
 <script setup>
+import { inject } from 'vue'
+import { scoped } from '../api.js'
+const archived=inject('archived'),demo=inject('demo')
 import { onMounted, ref } from 'vue'
 import { api, formatTime } from '../api.js'
 
@@ -144,10 +147,10 @@ onMounted(load)
         <article>
           <h3>课件资料</h3>
           <div v-if="lesson.materials.length" class="file-list">
-            <a v-for="file in lesson.materials" :key="file.id" :href="`/lab-api/course/materials/${file.id}/download`"><span>{{ file.filename }}</span><small>{{ formatBytes(file.size) }} · 下载</small></a>
+            <a v-for="file in lesson.materials" :key="file.id" :href="scoped(`/lab-api/course/materials/${file.id}/download`)"><span>{{ file.filename }}</span><small>{{ formatBytes(file.size) }} · 下载</small></a>
           </div>
           <p v-else class="muted">暂无课件</p>
-          <button v-if="lesson.materials.length" class="button secondary compact" :disabled="busy" @click="copyMaterials(lesson)">覆盖保存到 /workspace</button>
+          <button v-if="lesson.materials.length && !archived" class="button secondary compact" :disabled="busy" @click="copyMaterials(lesson)">覆盖保存到 /workspace</button>
           <code>/workspace/{{ lesson.coursewarePath }}</code>
         </article>
         <article>
@@ -155,12 +158,15 @@ onMounted(load)
           <p v-if="lesson.lateSubmissionAllowed" class="late-submission-notice">{{ lesson.lateSubmissionUntil ? `可晚交至 ${formatTime(lesson.lateSubmissionUntil)}。` : '老师已开放晚交。' }}超过有效截止时间提交的新版本将标记为“晚交”，即使此前已按时提交。</p>
           <p class="assignment-copy">{{ lesson.assignmentInstructions || '请按课堂要求完成作业。' }}</p>
           <code>/workspace/{{ lesson.assignmentPath }}</code>
+          <p v-if="lesson.exempt" class="muted">转班前的作业，已免交。</p>
+          <template v-if="!archived && !lesson.exempt">
           <label class="submission-note"><span>提交备注（选填，最多 500 字）</span><textarea v-model="submissionNotes[lesson.id]" rows="2" maxlength="500" placeholder="例如：实现思路、需要老师留意的问题"></textarea></label>
           <div class="submission-actions">
             <button class="button primary compact" :disabled="busy" @click="submit(lesson)">提交约定路径</button>
             <button class="button secondary compact" :disabled="busy" @click="browse(lesson)">选择其他内容</button>
             <button v-if="lesson.effectiveDeadlineAt" class="button secondary compact" :disabled="busy || lesson.extensionRequests.some((item) => item.status === 'pending')" @click="openExtension(lesson)">申请延期</button>
           </div>
+          </template>
           <div v-if="lesson.extensionRequests.length" class="extension-history">
             <strong>延期申请</strong>
             <article v-for="item in lesson.extensionRequests" :key="item.id">
@@ -169,13 +175,13 @@ onMounted(load)
               <small v-if="item.approvedDeadlineAt">批准截止 {{ formatTime(item.approvedDeadlineAt) }}</small>
               <p>{{ item.reason }}</p>
               <p v-if="item.responseNote" class="review-note">老师说明：{{ item.responseNote }}</p>
-              <div v-if="item.status === 'pending'" class="request-actions"><button class="button secondary compact" :disabled="busy" @click="openExtension(lesson, item)">修改申请</button><button class="button secondary compact" :disabled="busy" @click="withdrawExtension(item)">撤回申请</button></div>
+              <div v-if="!archived && item.status === 'pending'" class="request-actions"><button class="button secondary compact" :disabled="busy" @click="openExtension(lesson, item)">修改申请</button><button class="button secondary compact" :disabled="busy" @click="withdrawExtension(item)">撤回申请</button></div>
             </article>
           </div>
-          <p class="empty-submission-warning">提交前请确认文件已保存，提交后请确认提交的文件大小非 0 字节</p>
+          <p v-if="!archived && !lesson.exempt" class="empty-submission-warning">提交前请确认文件已保存，提交后请确认提交的文件大小非 0 字节</p>
           <div v-if="lesson.submissions.length" class="submission-history">
             <strong>提交历史</strong>
-            <a v-for="item in lesson.submissions" :key="item.id" :href="`/lab-api/course/submissions/${item.id}/download`">
+            <a v-for="item in lesson.submissions" :key="item.id" :href="scoped(`/lab-api/course/submissions/${item.id}/download`)">
               <span>v{{ item.version }} · {{ item.standardPath ? '标准路径' : '自选路径' }}<em v-if="item.late">晚交</em><em v-if="item.size === 0">空作业!</em></span><small>{{ item.fileCount }} 个文件 · {{ formatBytes(item.size) }} · {{ formatTime(item.createdAt) }} · 下载快照</small><small v-if="item.note" class="submission-history-note">我的提交备注：{{ item.note }}</small><small v-if="item.adminNote" class="submission-history-note teacher-review">教师评语：{{ item.adminNote }}<template v-if="item.adminNoteAt"> · {{ formatTime(item.adminNoteAt) }}</template></small>
             </a>
           </div>

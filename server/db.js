@@ -559,6 +559,14 @@ export function cleanupSessions() {
 }
 
 export function audit(actorId, action, targetId = null, details = null) {
+  if (details && !details.sectionId) {
+    const owner = details.lessonId ? ['course_lessons',details.lessonId]
+      : details.teamId ? ['teams',details.teamId] : details.assignmentId ? ['team_assignments',details.assignmentId] : null
+    if (owner) {
+      const sectionId=db.prepare('SELECT section_id FROM '+owner[0]+' WHERE id=?').get(owner[1])?.section_id
+      if (sectionId) details={...details,sectionId}
+    }
+  }
   db.prepare('INSERT INTO audit_logs (actor_id, action, target_id, details, created_at) VALUES (?, ?, ?, ?, ?)')
     .run(actorId ?? null, action, targetId, details ? JSON.stringify(details) : null, now())
 }
@@ -622,4 +630,14 @@ db.exec(`
   );
   CREATE UNIQUE INDEX IF NOT EXISTS one_section_per_term ON enrollments(user_id,term) WHERE left_at IS NULL;
   CREATE INDEX IF NOT EXISTS section_roster ON enrollments(section_id,left_at,user_id);
+  CREATE TABLE IF NOT EXISTS lesson_exemptions (
+    lesson_id INTEGER REFERENCES course_lessons(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY(lesson_id,user_id)
+  );
 `)
+for (const table of ['course_lessons','teams','team_assignments']) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === 'section_id')) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN section_id INTEGER REFERENCES sections(id)`)
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS ${table}_section ON ${table}(section_id)`)
+}
