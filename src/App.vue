@@ -10,6 +10,8 @@ import PasswordChange from './components/PasswordChange.vue'
 import PublicResources from './components/PublicResources.vue'
 import StudentAnnouncement from './components/StudentAnnouncement.vue'
 
+import TeamHistory from './components/TeamHistory.vue'
+import TeachingHome from './components/TeachingHome.vue'
 import SectionManager from './components/SectionManager.vue'
 import './sections.css'
 
@@ -85,12 +87,12 @@ function teamworkRevoked() {
 watch(section, (value) => localStorage.setItem(sectionStorageKey, value))
 
 function defaultSection(userValue = user.value) {
-  return userValue?.role === 'student' ? 'course' : 'manage'
+  return userValue?.role === 'student' ? 'course' : 'home'
 }
 
 function restoreSection(userValue) {
   const allowed = userValue.role !== 'student'
-    ? ['course','manage','teamwork','public-resources',...(userValue.role==='admin'&&!demo.value?['operations']:[])]
+    ? ['home','course','manage','teamwork','public-resources',...(userValue.role==='admin'&&!demo.value?['operations']:[])]
     : ['workspace','course','public-resources','model-usage',...(userValue.teamworkEnabled?['teamwork']:[])]
   if (!allowed.includes(section.value)) section.value = defaultSection(userValue)
 }
@@ -213,6 +215,7 @@ onMounted(() => {
       </div>
       <nav v-if="!user.mustChangePassword" class="topbar-nav">
         <template v-if="staff">
+          <button :class="{active:section==='home'}" @click="navigate('home')">教学概览</button>
           <button :class="{active:section==='manage'}" @click="navigate('manage')">{{ admin?'教学班管理':'班级成员' }}</button>
           <button v-if="admin && !demo" :class="{active:section==='operations'}" @click="navigate('operations')">运行管理</button>
         </template>
@@ -240,6 +243,7 @@ onMounted(() => {
     <StudentDashboard v-else-if="!staff && !demo && section==='workspace'" :user="user" @notify="notify" />
     <StudentModelUsage v-else-if="!staff && !demo && section==='model-usage'" @notify="notify" />
     <p v-else-if="loadingGroups" class="dashboard">正在加载班级…</p>
+    <TeachingHome v-else-if="staff && section==='home'" :user="user" @navigate="navigate" @refresh="refresh" />
     <template v-else>
       <div v-if="active" class="class-strip">
         <select :value="currentId" aria-label="当前教学班" @change="select(Number($event.target.value))">
@@ -247,13 +251,15 @@ onMounted(() => {
         </select>
         <span>{{ active.schedule }}　{{ active.location }}</span>
         <span>{{ active.staff.map(t=>t.displayName).join('、') || '暂无任课教师' }}</span>
+        <strong v-if="archived">已归档 · 仅可查看</strong>
         <button class="button secondary compact" @click="refresh()">刷新班级</button>
         <div v-if="active.announcement" class="class-notice"><b>班级公告</b> {{ active.announcement }}</div>
       </div>
       <SectionManager v-if="staff && section==='manage'" :key="currentId" @notify="notify" @refresh="refresh" @navigate="navigate"/>
       <div v-else-if="!active" class="dashboard course-empty">{{ admin?'请先到教学班管理创建班级。':'暂无可查看的教学班，请联系管理员分班。' }}</div>
       <div v-else :key="currentId" :class="{'past-class':archived}">
-        <Teamwork v-if="section==='teamwork' && (staff || user.teamworkEnabled)" :user="user" :admin="staff" @notify="notify" @revoked="teamworkRevoked" />
+        <TeamHistory v-if="section==='teamwork' && archived && !staff" @notify="notify" />
+        <Teamwork v-else-if="section==='teamwork' && (staff || user.teamworkEnabled)" :user="user" :admin="staff" @notify="notify" @revoked="teamworkRevoked" />
         <AdminCourse v-else-if="staff" @notify="notify" />
         <StudentCourse v-else @notify="notify" />
       </div>

@@ -26,7 +26,7 @@ import {
   MAX_TOKEN_STATS_RANGE_MS, revokeNewApiToken,
   provisionNewApiStudents, setNewApiUserEnabled, setNewApiUserQuota, setNewApiUsersQuota
 } from './new-api.js'
-import { courseRouter, startCourseExportMaintenance } from './course-routes.js'
+import { courseRouter, startCourseExportMaintenance, cancelSectionExports } from './course-routes.js'
 import { publicResourceRouter } from './public-resources.js'
 import { dshRelayRouter } from './dsh-relay.js'
 import { iaaaRouter } from './iaaa.js'
@@ -347,7 +347,7 @@ function sameOrigin(req, res, next) {
 app.use('/lab-api', sameOrigin)
 app.use('/lab-api', publicResourceRouter({ auth, adminOnly, audit }))
 app.get('/lab-api/mode', (_req,res)=>res.json({demo:false}))
-app.use('/lab-api',sectionRouter({auth,adminOnly}))
+app.use('/lab-api',sectionRouter({auth,adminOnly,cancelExports:cancelSectionExports}))
 app.use('/lab-api',courseRouter({auth,adminOnly:[teachingOnly,courseScope],readyStudent:[readyStudent,courseScope],audit,scope:courseScope}))
 const teamOptions={auth,adminOnly:teachingOnly,readyStudent,audit,scope:teamScope}
 app.use('/lab-api', teamRouter(teamOptions))

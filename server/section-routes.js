@@ -5,14 +5,35 @@ import { randomUUID } from 'node:crypto'
 import { db, now, findUserById, findUserByUsername, publicUser, audit } from './db.js'
 import { normalizeUsername, validUsername, hashPassword } from './security.js'
 import { transaction, withTeamLock, member, archiveTeam } from './teams.js'
+import { teamKeys } from './team-keys.js'
 import { sectionFor, enrolled, enroll, check, teachingOnly, roster } from './sections.js'
+import { config } from './config.js'
 import { materialDir } from './course.js'
 
 function clean(value,n) { return String(value ?? '').trim().slice(0,n) }
 function overview(section,user) {
   const staff = db.prepare(`SELECT u.id,u.display_name displayName FROM users u JOIN section_staff s ON s.user_id=u.id
     WHERE s.section_id=? ORDER BY u.id`).all(section.id)
-  return {...section,staff}
+  if (user.role==='student') return {...section,staff}
+  const count = db.prepare('SELECT count(*) n FROM enrollments WHERE section_id=? AND left_at IS NULL').get(section.id).n
+  let pending=0, reviews=0, expected=0, done=0
+  const lessons = db.prepare('SELECT * FROM course_lessons WHERE section_id=? AND published=1 ORDER BY position DESC,id DESC').all(section.id)
+  for (const row of lessons) {
+    const work = db.prepare(`SELECT s.user_id,s.admin_note FROM assignment_submissions s WHERE id IN
+      (SELECT max(id) FROM assignment_submissions WHERE lesson_id=? GROUP BY user_id)`).all(row.id)
+    const due = roster(row)
+    const ids = new Set(due.map(u=>u.id))
+    if (row.assignment_instructions || row.deadline_at || work.length) expected+=ids.size
+    for (const item of work) {
+      if (!ids.has(item.user_id)) continue
+      done++
+      if (!item.admin_note) reviews++
+    }
+    const requests=db.prepare("SELECT user_id FROM assignment_extension_requests WHERE lesson_id=? AND status='pending'").all(row.id)
+    pending += requests.filter(r=>ids.has(r.user_id)).length
+  }
+  const upcoming=lessons.filter(l=>l.deadline_at>now()).map(l=>({title:l.title,deadline:l.deadline_at,id:l.id}))
+  return {...section,staff,count,pending,reviews,expected,done,upcoming,lessons:lessons.length}
 }
 function setStaff(id,staff) {
   check(Array.isArray(staff) && staff.every(uid=>Number.isSafeInteger(uid) && findUserById(uid)?.role==='teacher'),'请选择有效教师',400)
@@ -75,6 +96,66 @@ export function sectionRouter({auth,adminOnly,cancelExports}) {
       return sid
     })
     res.json({id})
+  })
+  router.post('/sections/:id/archive',...admin,async(req,res)=>{
+    const archived=req.body.archived
+    check(typeof archived==='boolean','请选择班级状态',400)
+    await withTeamLock(async()=>{
+      const section=sectionFor(req.user,req.params.id)
+      if (Boolean(section.archived)===archived) return
+      const teams=db.prepare('SELECT id FROM teams WHERE section_id=? AND archived=0').all(section.id)
+      if (archived) for (const team of teams) await teamKeys.disable(team.id)
+      transaction(()=>{
+        if (archived) {
+          for (const team of teams) {
+            db.prepare('INSERT INTO section_archived_teams VALUES (?,?)').run(section.id,team.id)
+            archiveTeam(team.id)
+          }
+        } else {
+          check(!db.prepare(`SELECT 1 FROM enrollments a JOIN enrollments b ON a.user_id=b.user_id
+            WHERE a.section_id=? AND b.section_id!=a.section_id AND a.term=b.term AND a.left_at IS NULL AND b.left_at IS NULL`).get(section.id),'存在同学期班级冲突',409)
+          // Restore only teams frozen by this class, never a previously retired team.
+          const frozen=db.prepare(`SELECT t.id,t.archived_members FROM section_archived_teams f
+            JOIN teams t ON t.id=f.team_id WHERE f.section_id=?`).all(section.id)
+          for (const team of frozen) {
+            const people=JSON.parse(team.archived_members).filter(u=>enrolled(section.id,u.id))
+            if (!people.length) continue
+            check(!people.some(p=>member(p.id)),'原团队成员已加入其他团队，请先处理冲突',409)
+            db.prepare("UPDATE teams SET archived=0,archived_members='[]',version=version+1 WHERE id=?").run(team.id)
+            if (!people.some(p=>p.role==='captain')) people[0].role='captain'
+            for (const p of people) db.prepare('INSERT INTO team_members(user_id,team_id,role,joined_at) VALUES(?,?,?,?)').run(p.id,team.id,p.role,now())
+          }
+          db.prepare('DELETE FROM section_archived_teams WHERE section_id=?').run(section.id)
+        }
+        db.prepare('UPDATE sections SET archived=? WHERE id=?').run(Number(archived),section.id)
+        audit(req.user.id,archived?'sections.archived':'sections.restored',null,{sectionId:section.id})
+      })
+      if (archived) cancelExports(section.id)
+    })
+    res.json({ok:true})
+  })
+  function frozenTeam(req) {
+    const s=sectionFor(req.user,req.params.id)
+    check(s.archived && req.user.role==='student')
+    return db.prepare(`SELECT t.* FROM teams t JOIN section_archived_teams f ON f.team_id=t.id WHERE f.section_id=?`)
+      .all(s.id).find(t=>JSON.parse(t.archived_members).some(p=>p.id===req.user.id))
+  }
+  router.get('/sections/:id/team-history',...ready,(req,res)=>{
+    const team=frozenTeam(req)
+    if(!team) return res.json({assignments:[]})
+    const rows=db.prepare(`SELECT a.id,a.title,a.instructions FROM team_assignments a
+      JOIN team_assignment_targets x ON x.assignment_id=a.id WHERE x.team_id=? AND a.published=1 AND a.section_id=?`).all(team.id,team.section_id)
+    const assignments=rows.map(a=>({...a,submissions:db.prepare(`SELECT id,version,created_at,admin_note FROM team_assignment_submissions
+      WHERE team_id=? AND assignment_id=? ORDER BY version DESC`).all(team.id,a.id)}))
+    res.json({name:team.name,assignments})
+  })
+  router.get('/sections/:id/team-history/:submission',...ready,(req,res)=>{
+    const team=frozenTeam(req)
+    check(team)
+    const item=db.prepare(`SELECT s.stored_name FROM team_assignment_submissions s JOIN team_assignments a ON a.id=s.assignment_id
+      WHERE s.id=? AND a.published=1 AND s.team_id=? AND a.section_id=?`).get(Number(req.params.submission),team.id,team.section_id)
+    check(item)
+    res.download(path.join(config.dataDir,'team-assignments',item.stored_name),'team-submission.zip')
   })
   router.post('/sections/:id/announcement',...staff,(req,res)=>{
     const s=sectionFor(req.user,req.params.id,true)

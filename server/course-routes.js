@@ -303,6 +303,17 @@ export function startCourseExportMaintenance() {
   return () => { clearInterval(cleanup); clearInterval(schedule); stopWarmup() }
 }
 
+export function cancelSectionExports(sectionId) {
+  for (const job of submissionExportJobs.values()) {
+    if (job.sectionId!==sectionId || !['scheduled','queued'].includes(job.status)) continue
+    job.status='cancelled'
+    job.updatedAt=now()
+    job.expiresAt=now()+exportRetentionMs
+    if (activeSubmissionExports.get(job.key)===job.id) activeSubmissionExports.delete(job.key)
+    saveExportJob(job)
+  }
+}
+
 function updateSubmissionExportProgress(job, update) {
   const stage = update.phase || job.progress.phase
   const tasks = job.progress.tasks || {}

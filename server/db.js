@@ -630,6 +630,10 @@ db.exec(`
   );
   CREATE UNIQUE INDEX IF NOT EXISTS one_section_per_term ON enrollments(user_id,term) WHERE left_at IS NULL;
   CREATE INDEX IF NOT EXISTS section_roster ON enrollments(section_id,left_at,user_id);
+  CREATE TABLE IF NOT EXISTS section_archived_teams (
+    section_id INTEGER NOT NULL REFERENCES sections(id), team_id INTEGER NOT NULL REFERENCES teams(id),
+    PRIMARY KEY(section_id,team_id)
+  );
   CREATE TABLE IF NOT EXISTS lesson_exemptions (
     lesson_id INTEGER REFERENCES course_lessons(id) ON DELETE CASCADE,
     user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, PRIMARY KEY(lesson_id,user_id)

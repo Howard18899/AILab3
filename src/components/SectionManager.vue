@@ -86,6 +86,11 @@ async function submit(){
     case '安排补交': await post('/'+sid()+'/makeup',{userId:f.user_id,lessonId:f.id,deadline:new Date(f.date).getTime()});break
   }
 }
+function archive(){
+  const archived=!group.value.archived
+  if(!confirm(archived?'确认归档班级？课件和作业将只读，班内团队将归档并停止使用团队密钥。':'恢复教学和随班归档的团队？团队密钥不会自动重新启用。')) return
+  send(()=>post('/'+sid()+'/archive',{archived}),archived?'已归档':'已恢复教学')
+}
 </script>
 <template>
 <main class="dashboard school">
@@ -113,6 +118,7 @@ async function submit(){
       <div class="school-head"><h2>{{group.name}} <small>{{group.term}}</small></h2>
         <div class="bar">
           <button v-if="admin && !group.archived" @click="open('班级设置',group)">班级设置</button>
+          <button v-if="admin" :disabled="busy" @click="archive">{{group.archived?'恢复教学':'归档班级'}}</button>
           <button @click="emit('navigate','course',group.id)">进入课程 →</button>
         </div>
       </div>
