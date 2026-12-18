@@ -116,7 +116,10 @@ test('Blank demo starts with only admin, preserves manual classes and submission
     await staff('auth/change-password',{newPassword:'changed-teacher'})
     const {lesson} = await staff('admin/course/lessons?sectionId='+id,{title:'初次作业',published:true,assignmentInstructions:'提交文件'})
     const student = await login('student1','temp-student')
+    await student('feedback',{content:'尚未完成首登'},403)
     await student('auth/change-password',{newPassword:'changed-student'})
+    const feedback = await student('feedback',{content:'空白演示匿名反馈',anonymous:true},201)
+    await admin('admin/feedback/'+feedback.id,{version:0,status:'processing',reply:'已记录'},200,'PATCH')
     assert.equal((await student('local/usage')).used,0)
     await student('local/files?sectionId='+id+'&lessonId='+lesson.id+'&name=report.txt',Buffer.from('student answer'))
     const {submission} = await student('course/lessons/'+lesson.id+'/submit',{})
@@ -126,11 +129,17 @@ test('Blank demo starts with only admin, preserves manual classes and submission
   await withDemo(dir, [], async (api,login) => {
     assert.equal((await api('mode')).blankDemo,false)
     const admin = await login('admin','Demo2027!')
+    assert.equal((await admin('admin/feedback')).total,0)
     assert.deepEqual((await admin('sections')).sections.map(s=>s.count),[30,30])
   })
   await withDemo(dir, ['--blank'], async (api,login) => {
     assert.equal((await api('mode')).initialSetup,false)
     const student = await login('student1','changed-student')
+    const progress = (await student('feedback/mine')).items
+    assert.equal(progress.length,1)
+    assert.equal(progress[0].replies[0].content,'已记录')
+    assert.equal(progress[0].status,'processing')
+    assert.equal(progress[0].anonymous,true)
     const {sections} = await student('sections')
     assert.deepEqual(sections.map(s=>s.name),['周二班'])
     const {lessons} = await student('course?sectionId='+sections[0].id)

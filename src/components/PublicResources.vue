@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { api, formatTime } from '../api.js'
+import FeedbackPanel from './FeedbackPanel.vue'
 
 defineProps({ admin: Boolean, standalone: Boolean })
 const emit = defineEmits(['notify', 'back'])
@@ -66,6 +67,7 @@ onMounted(refresh)
     <section class="section-heading public-resources-heading">
       <div><p class="overline">PUBLIC DOWNLOADS</p><h1>公共素材</h1><p>操作手册、初始密码说明等课程文件，无需登录即可下载。</p></div>
       <div class="public-resource-actions">
+        <FeedbackPanel :admin="admin" :guest="standalone" @login="emit('back')" />
         <label v-if="admin" class="upload-button" :class="{ disabled: busy }">{{ busy ? '上传中…' : '上传文件' }}<input type="file" multiple :disabled="busy" @change="upload"></label>
         <button v-if="standalone" class="button secondary" @click="emit('back')">返回登录</button>
       </div>

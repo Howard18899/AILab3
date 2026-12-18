@@ -28,6 +28,7 @@ import {
 } from './new-api.js'
 import { courseRouter, startCourseExportMaintenance, cancelSectionExports } from './course-routes.js'
 import { publicResourceRouter } from './public-resources.js'
+import { feedbackRouter } from './feedback.js'
 import { dshRelayRouter } from './dsh-relay.js'
 import { iaaaRouter } from './iaaa.js'
 import { notifyStudentRequest } from './notifications.js'
@@ -356,6 +357,7 @@ function sameOrigin(req, res, next) {
 app.use('/lab-api', sameOrigin)
 app.use('/lab-api/admin/administrators', auth, adminOnly, administratorRouter())
 app.use('/lab-api', publicResourceRouter({ auth, adminOnly, audit }))
+app.use('/lab-api', feedbackRouter({ auth, adminOnly, audit }))
 app.get('/lab-api/mode', (_req,res)=>res.set('X-AILab-Version','3').json({
   demo: config.demo,
   blankDemo: config.blankDemo,

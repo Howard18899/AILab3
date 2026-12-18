@@ -173,6 +173,28 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS feedback (
+    id TEXT PRIMARY KEY,
+    mailbox TEXT NOT NULL,
+    author_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    anonymous INTEGER NOT NULL CHECK (anonymous IN (0, 1) AND (anonymous = 0 OR author_id IS NULL)),
+    content TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','resolved')),
+    version INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_feedback_mailbox ON feedback(mailbox, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_feedback_time ON feedback(created_at DESC);
+  CREATE TABLE IF NOT EXISTS feedback_replies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    feedback_id TEXT NOT NULL REFERENCES feedback(id) ON DELETE CASCADE,
+    content TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_feedback_replies ON feedback_replies(feedback_id, id);
+  INSERT OR IGNORE INTO platform_settings (key, value, updated_at)
+    VALUES ('FEEDBACK_MAILBOX_KEY', hex(randomblob(32)), unixepoch() * 1000);
+
   CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
   CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_quota_requests_status ON quota_requests(status, due_at);

@@ -192,3 +192,77 @@ test('Archive is read-only and restorable with student and teacher history',asyn
   assert.equal((await alice('teamwork?sectionId=1')).team.name,history.name)
   assert.equal((await monday('sections')).sections[0].archived,0)
 })
+
+test('Guests can download resources but only students and teachers can send feedback', async () => {
+  assert.ok(Array.isArray((await access('', 'public-resources')).resources))
+  await access('', 'feedback', {content:'访客'}, 401)
+  await access('', 'feedback/mine', undefined, 401)
+  await access('', 'admin/feedback', undefined, 401)
+  await admin('feedback', {content:'管理员'}, 403)
+  for (const user of [monday, alice]) {
+    await user('admin/feedback', undefined, 403)
+    await user('admin/feedback/ABC', {status:'resolved', version:0}, 403, 'PATCH')
+    await user('feedback', {content:'  '}, 400)
+    await user('feedback', {content:'x'.repeat(2001)}, 400)
+    await user('feedback', {content:'匿名', anonymous:'true'}, 400)
+  }
+})
+
+test('Both admin levels handle feedback, only the owner receives replies, even when anonymous', async () => {
+  const account = await admin('admin/administrators', {
+    username:'feedbackadmin', displayName:'反馈管理员', password:'Feedback123!'
+  })
+  const ordinary = await login('feedbackadmin', 'Feedback123!')
+  await ordinary('admin/feedback', undefined, 403)
+  await ordinary('auth/change-password', {newPassword:'Feedback456!'})
+  const signed = await monday('feedback', {content:'教师反馈原文'}, 201)
+  const anonymous = await alice('feedback', {content:'匿名学生反馈原文', anonymous:true}, 201)
+  const box = await ordinary('admin/feedback?status=pending')
+  const teacherItem = box.items.find(item => item.id === signed.id)
+  assert.equal(teacherItem.username, 'teacher01')
+  assert.equal(teacherItem.content, '教师反馈原文')
+  const item = box.items.find(entry => entry.id === anonymous.id)
+  assert.equal(item.content, '匿名学生反馈原文')
+  assert.equal(item.anonymous, true)
+  assert.equal(item.username, null)
+  assert.equal(item.displayName, null)
+  assert.ok(!('mailbox' in item))
+  assert.equal(db.prepare('SELECT author_id FROM feedback WHERE id=?').get(item.id).author_id, null)
+  assert.equal((await admin('admin/feedback')).total, 2)
+  const route = 'admin/feedback/' + item.id
+  await ordinary(route, {status:'processing', version:0, reply:'已接收，请稍候'}, 200, 'PATCH')
+  await admin(route, {status:'resolved', version:0, reply:'过期修改'}, 409, 'PATCH')
+  await admin(route, {status:'resolved', version:1, reply:'问题已修复'}, 200, 'PATCH')
+  assert.equal((await ordinary('admin/feedback?status=resolved')).items[0].version, 2)
+  const returning = await login('student01')
+  const progress = (await returning('feedback/mine')).items
+  assert.equal(progress.length, 1)
+  assert.equal(progress[0].id, item.id)
+  assert.equal(progress[0].status, 'resolved')
+  assert.deepEqual(progress[0].replies.map(r => r.content), ['已接收，请稍候','问题已修复'])
+  assert.ok(!('content' in progress[0]) && !('mailbox' in progress[0]))
+  assert.equal((await bob('feedback/mine?userId=' + r1[0].id)).total, 0)
+  const other = (await monday('feedback/mine')).items
+  assert.deepEqual(other.map(it => it.id), [signed.id])
+  assert.deepEqual(other[0].replies, [])
+  assert.ok(!('content' in other[0]))
+  assert.doesNotMatch(JSON.stringify(await access('', 'public-resources')), /反馈原文|问题已修复/)
+  assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM audit_logs').all()), /反馈原文|问题已修复/)
+  await admin('admin/administrators/' + account.id, {disabled:true}, 200, 'PATCH')
+  await ordinary('admin/feedback', undefined, 401)
+})
+
+test('Feedback state, page bounds and sending limits', async () => {
+  await admin('admin/feedback?status=oops', undefined, 400)
+  await admin('admin/feedback?page=-1', undefined, 400)
+  const {id} = await bob('feedback', {content:'作业提示建议'}, 201)
+  const route = 'admin/feedback/' + id
+  await admin(route, {version:0, status:'bad'}, 400, 'PATCH')
+  await admin(route, {version:0, status:'pending', reply:'   '}, 400, 'PATCH')
+  await admin(route, {version:0, status:'processing', reply:'a'.repeat(2001)}, 400, 'PATCH')
+  await admin(route, {version:0, status:'resolved'}, 200, 'PATCH')
+  assert.equal((await bob('feedback/mine')).items[0].status, 'resolved')
+  for (let i=1;i<5;i++) await bob('feedback', {content:'建议 '+i, anonymous:true}, 201)
+  await bob('feedback', {content:'第六次'}, 429)
+  assert.equal((await bob('feedback/mine?page=2')).items.length, 0)
+})
