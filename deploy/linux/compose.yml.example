@@ -1,0 +1,44 @@
+name: ${AILAB_PROJECT:-ailab3}
+services:
+  pg:
+    image: public.ecr.aws/docker/library/postgres:16-alpine
+    container_name: ${AILAB_PROJECT:-ailab3}-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: labdb
+      POSTGRES_DB: labdb
+      POSTGRES_PASSWORD: ${PG_SECRET:?missing PG_SECRET}
+    volumes:
+      - ailab_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U labdb -d labdb"]
+      interval: 4s
+      timeout: 4s
+      retries: 15
+    logging: &logging
+      driver: local
+      options: {max-size: 10m, max-file: '3'}
+  api:
+    image: ${NEW_API_IMAGE:?provide a verified New API image}
+    pull_policy: missing
+    container_name: ${AILAB_PROJECT:-ailab3}-new-api
+    restart: unless-stopped
+    depends_on:
+      pg:
+        condition: service_healthy
+    environment:
+      SQL_DSN: postgres://labdb:${PG_SECRET:?missing PG_SECRET}@pg:5432/labdb?sslmode=disable
+      SESSION_SECRET: ${SESSION_SECRET:?missing SESSION_SECRET}
+      CRYPTO_SECRET: ${CRYPTO_SECRET:?missing CRYPTO_SECRET}
+      TZ: Asia/Shanghai
+      MEMORY_CACHE_ENABLED: 'false'
+      BATCH_UPDATE_ENABLED: 'false'
+      ERROR_LOG_ENABLED: 'false'
+      PORT: '3000'
+    ports: ["127.0.0.1:${AILAB_API_PORT:-7070}:3000"]
+    volumes:
+      - ./api-data:/data
+    security_opt: [no-new-privileges:true]
+    logging: *logging
+volumes:
+  ailab_pg:

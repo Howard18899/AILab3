@@ -1,0 +1,15 @@
+table inet ailab_students
+flush table inet ailab_students
+table inet ailab_students {
+ chain local {
+  type filter hook input priority -5; policy accept;
+  iifname "br-*" ip saddr 10.240.0.0/16 ct state established,related accept
+  iifname "br-*" ip saddr 10.240.0.0/16 ip daddr 172.17.0.1 tcp dport 17070 accept
+  iifname "br-*" ip saddr 10.240.0.0/16 drop
+ }
+ chain forward {
+  type filter hook forward priority -5; policy accept;
+  iifname "br-*" ip saddr 10.240.0.0/16 ct state established,related accept
+  iifname "br-*" ip saddr 10.240.0.0/16 ip daddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } drop
+ }
+}

@@ -324,7 +324,7 @@ const runtimeSettingDefaults = {
 }
 const relaySettingDefaults = {
   NEW_API_INITIAL_QUOTA: String(config.newApiInitialQuota),
-  NEW_API_WEEKLY_QUOTA: '500',
+  NEW_API_WEEKLY_QUOTA: String(config.newApiInitialQuota),
   FIRST_QUOTA_BONUS_PERCENT: '5',
   FIRST_QUOTA_BONUS_DELAY_MINUTES: '15'
 }

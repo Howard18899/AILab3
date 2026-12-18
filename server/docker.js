@@ -214,6 +214,7 @@ async function createContainerIfMissing(userId, time = now()) {
     '--memory', config.containerMemory,
     '--pids-limit', String(config.containerPids),
     '--restart', 'no',
+    '--cap-drop', 'NET_RAW',
     '--network', network,
     '--add-host', 'host.docker.internal:host-gateway',
     '--workdir', '/workspace',

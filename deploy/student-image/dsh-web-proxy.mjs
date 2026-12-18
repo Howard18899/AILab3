@@ -155,6 +155,25 @@ const server = http.createServer((request, response) => {
     path: upstreamPath,
     headers: upstreamHeaders(request.headers)
   }, (upstreamResponse) => {
+    // A restarted Harness can invalidate its own month-long cookie. Expire
+    // only the rejected Harness cookie and retry the ordinary landing page.
+    // API calls, websocket upgrades and the platform login are untouched.
+    if (request.method === 'GET' && requestUrl.pathname === '/' && !requestUrl.search &&
+        authToken && hasAuthCookie && upstreamResponse.statusCode === 401) {
+      const stale = String(request.headers.cookie || '').split(';')
+        .map(pair => pair.trim().split('=')[0])
+        .filter(name => /^dsh-auth-[a-zA-Z0-9_-]+$/.test(name))
+      if (stale.length > 0) {
+        upstreamResponse.resume()
+        response.writeHead(303, {
+          location: publicPrefix + '/?renew=1',
+          'cache-control': 'no-store',
+          'set-cookie': stale.map(name => name + '=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict')
+        })
+        response.end()
+        return
+      }
+    }
     const headers = { ...upstreamResponse.headers }
     if (typeof headers.location === 'string' && headers.location.startsWith('/')) {
       headers.location = `${publicPrefix}${headers.location}`

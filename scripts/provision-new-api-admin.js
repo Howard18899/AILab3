@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process'
 import dotenv from 'dotenv'
 
 const envPath = path.resolve('.env')
+if (fs.existsSync('.runtime/stack/relay.json')) throw new Error('这是自动部署的专用中转。请用 bash check.sh 检查，不要运行旧版初始化工具。')
 if (!fs.existsSync(envPath)) throw new Error('找不到 .env，请先从 .env.example 创建')
 
 const source = fs.readFileSync(envPath, 'utf8')

@@ -1,9 +1,12 @@
-FROM node:24.19.0-bookworm-slim AS node-runtime
+ARG NODE_BASE=node:24.19.0-bookworm-slim
+FROM ${NODE_BASE} AS node-runtime
 FROM ghcr.io/astral-sh/uv:0.12.8 AS uv-runtime
 
 FROM ghcr.io/coder/code-server:4.121.0
 
 USER root
+ARG DEBIAN_MIRROR
+RUN if [ -n "$DEBIAN_MIRROR" ]; then sed -i "s|http://deb.debian.org|$DEBIAN_MIRROR|g" /etc/apt/sources.list.d/debian.sources; fi
 ENV HOME=/root
 ARG VIBE_IMAGE_VERSION=dsh-canary-20261024
 ENV VIBE_IMAGE_VERSION=${VIBE_IMAGE_VERSION}
@@ -42,8 +45,19 @@ RUN --mount=type=cache,target=/root/.npm \
       --fetch-retries=8 --fetch-timeout=300000
 COPY --from=node-runtime /usr/local/include/node /usr/local/include/node
 RUN --mount=type=cache,target=/root/.npm \
-    npm_config_nodedir=/usr/local npm install -g @deepseek-ai/dsh@0.1.5-rc.1 --registry=https://registry.npmmirror.com/ \
+    npm_config_nodedir=/usr/local npm install -g --before=2026-09-10T08:00:00Z @deepseek-ai/dsh@0.1.5-rc.1 --registry=https://registry.npmjs.org/ \
       --fetch-retries=8 --fetch-timeout=300000
+# Resolve nested dependencies for the pinned Harness release.
+RUN cd /usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai && \
+    for m in dsh-llm-pi-ai dsh-storage-json dsh-web-search-deepseek dsh-sandbox-local; do \
+      if [ ! -e "$m" ]; then ln -s "dsh-base/node_modules/@deepseek-ai/$m" "$m"; fi; \
+    done && if [ ! -e dsh-code-runtime-worker-thread ]; then \
+      ln -s dsh-web-app/node_modules/@deepseek-ai/dsh-code-runtime-worker-thread dsh-code-runtime-worker-thread; fi
+RUN cd /usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai && \
+    archive="$(npm pack --ignore-scripts --silent --registry=https://registry.npmjs.org/ @deepseek-ai/cordis-plugin-include@1.0.7)" && \
+    mv cordis-plugin-include /opt/cordis-plugin-include-original && mkdir cordis-plugin-include && \
+    tar xzf "$archive" -C cordis-plugin-include --strip-components=1 && \
+    node --input-type=module -e "await import('@deepseek-ai/dsh-agent-presets');await import('@deepseek-ai/dsh-sandbox-local')"
 RUN --mount=type=cache,id=vibe-dsh-tui-npm,target=/root/.npm \
     npm install -g --prefix /opt/dsh-tui \
       @deepseek-harness-tui/dsh-tui@0.10.1 --registry=https://registry.npmmirror.com/ \
@@ -79,7 +93,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
       requests==2.34.2
 
 RUN mkdir -p /opt/vibe
-COPY dsh-lab.patch.yml /opt/vibe/dsh-lab.patch.yml
+ARG HARNESS_PROFILE=dsh-lab.patch.yml
+COPY ${HARNESS_PROFILE} /opt/vibe/dsh-lab.patch.yml
 COPY dsh-tui-profile /opt/vibe/dsh-tui-profile
 COPY dsh-web-proxy.mjs /opt/vibe/dsh-web-proxy.mjs
 COPY dsh-tui-wrapper.sh /usr/local/bin/dsh-tui

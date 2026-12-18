@@ -1,0 +1,41 @@
+# Course-managed defaults for DeepSeek Harness. The profile and user settings
+# layers may still override these values; credentials always remain in the
+# container environment rather than being copied into DSH files.
+- id: llm-pi-ai
+  config:
+    providers:
+      vibe-lab:
+        displayName: Course Model Gateway
+        apiKeyEnv: DEEPSEEK_API_KEY
+        api: openai-completions
+        baseURL: !!js process.env.DEEPSEEK_BASE_URL ?? process.env.OPENAI_BASE_URL
+        compat:
+          thinkingFormat: deepseek
+          supportsReasoningEffort: true
+          requiresReasoningContentOnAssistantMessages: true
+          supportsDeveloperRole: false
+          maxTokensField: max_tokens
+          supportsStore: false
+        models: !!js >-
+          (process.env.DSH_MODELS ?? process.env.DSH_MODEL ?? 'gpt-5.6-sol').split(',').map((model) => model.trim()).filter(Boolean).map((model) => ({ id: model, name: model, input: ['text', 'image'], contextWindow: 262144, maxTokens: 32768, reasoningEfforts: { low: 'low', high: 'high', max: 'max' } }))
+
+- id: agent-default-model
+  config:
+    provider: vibe-lab
+    model: !!js process.env.DSH_MODEL ?? 'gpt-5.6-sol'
+
+# dsh ships an advisory DeepSeek-native catalog. Hide entries that the course
+# relay cannot serve while keeping this list configurable by the platform.
+- id: llm-deepseek
+  config:
+    models: !!js >-
+      [{ id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', inputModalities: ['text', 'image'], contextWindow: 1000000 }, { id: 'deepseek-v4-flash', name: 'DeepSeek-V4-Flash', contextWindow: 1000000 }, { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', contextWindow: 1000000 }, { id: 'deepseek-v4-flash-vision-exp', name: 'DeepSeek-V4-Flash-Vision-Exp', inputModalities: ['text', 'image'], contextWindow: 1000000 }].filter((model) => !(process.env.DSH_DISABLED_MODELS ?? 'deepseek-flash,deepseek-v4-flash-vision-exp').split(',').map((id) => id.trim()).filter(Boolean).includes(model.id))
+
+# Harness search uses a separate Anthropic-compatible model call and otherwise
+# bypasses DEEPSEEK_BASE_URL for api.deepseek.com. Keep both the endpoint and
+# model on the classroom relay so student-scoped relay keys remain valid.
+- id: web-search-deepseek
+  config:
+    apiKeyEnv: DEEPSEEK_API_KEY
+    baseURL: !!js process.env.DEEPSEEK_SEARCH_BASE_URL ?? process.env.DEEPSEEK_BASE_URL
+    model: !!js process.env.DSH_SEARCH_MODEL ?? process.env.DSH_MODEL ?? 'gpt-5.6-sol'
