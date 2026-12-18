@@ -38,6 +38,7 @@ import { removeMember, transaction, withTeamLock } from './teams.js'
 import { teamKeys } from './team-keys.js'
 
 import { sectionRouter } from './section-routes.js'
+import { administratorRouter } from './administrator-routes.js'
 import { courseScope, teachingOnly, enroll, sectionFor, teamScope } from './sections.js'
 import { demoRouter, initializeDemo, demoGit } from './demo.js'
 
@@ -353,8 +354,9 @@ function sameOrigin(req, res, next) {
 }
 
 app.use('/lab-api', sameOrigin)
+app.use('/lab-api/admin/administrators', auth, adminOnly, administratorRouter())
 app.use('/lab-api', publicResourceRouter({ auth, adminOnly, audit }))
-app.get('/lab-api/mode', (_req,res)=>res.json({
+app.get('/lab-api/mode', (_req,res)=>res.set('X-AILab-Version','3').json({
   demo: config.demo,
   blankDemo: config.blankDemo,
   initialSetup: config.blankDemo && Boolean(findUserByUsername(config.adminUsername)?.must_change_password)
@@ -385,7 +387,8 @@ app.post('/lab-api/auth/login', async (req, res) => {
   const password = String(req.body?.password ?? '')
   const user = findUserByUsername(username)
   const accepted = user && !user.disabled && await verifyPassword(password, user.password_hash)
-  if (!accepted) {
+  const current = accepted && findUserById(user.id)
+  if (!current || current.disabled || current.password_hash !== user.password_hash) {
     return res.status(401).json({ error: '用户名或密码错误' })
   }
 
@@ -411,10 +414,14 @@ app.post('/lab-api/auth/change-password', auth, async (req, res) => {
   if (newPassword.length < 8 || newPassword.length > 128) {
     return res.status(400).json({ error: '新密码需为 8–128 个字符' })
   }
-  if (config.blankDemo && req.user.must_change_password && await verifyPassword(newPassword, req.user.password_hash)) {
+  if ((config.blankDemo || req.user.role === 'admin') && req.user.must_change_password && await verifyPassword(newPassword, req.user.password_hash)) {
     return res.status(400).json({ error: '新密码不能与初始密码相同' })
   }
   const passwordHash = await hashPassword(newPassword)
+  // A reset or suspension during the asynchronous hash must invalidate this change too.
+  const current = sessionUser(req.sessionToken)
+  if (!current || current.disabled || current.password_hash !== req.user.password_hash)
+    return res.status(401).json({error:'登录已失效，请重新登录'})
   db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?')
     .run(passwordHash, req.user.id)
   db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?')

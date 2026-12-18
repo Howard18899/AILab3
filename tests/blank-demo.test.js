@@ -158,6 +158,78 @@ test('Blank demo starts with only admin, preserves manual classes and submission
   assert.ok(!fs.existsSync(path.join(dir,'demo-backups')))
 })
 
+test('Both demo launchers protect administrator accounts and reset only their own admins', async t => {
+  const dir = fixture(t)
+  const pathAdmins = 'admin/administrators'
+  const boot = () => fs.readFileSync(path.join(dir,'blank-demo-data','bootstrap-admin.txt'),'utf8').match(/密码: (\S+)/)[1]
+  for (const blank of [false,true]) {
+    await withDemo(dir, blank ? ['--blank'] : [], async (api, login) => {
+      const root = await login('admin',blank ? boot() : 'Demo2027!')
+      if (blank) {
+        await root(pathAdmins,undefined,403)
+        await root('auth/change-password',{newPassword:'owner-password'})
+      }
+      const [owner] = (await root(pathAdmins)).accounts
+      assert.equal(owner.isSuperAdmin,true)
+      const fields = {username:'Second',displayName:'副管理员',password:'temporary123',isSuperAdmin:true,role:'teacher'}
+      const {id} = await root(pathAdmins,fields,201)
+      await root(pathAdmins,{...fields,username:'SECOND'},409)
+      await root(pathAdmins,{...fields,username:'admin'},409)
+      await root(pathAdmins,{...fields,username:'another',password:'short'},400)
+      const base = pathAdmins+'/'+id
+      const second = await login('second',fields.password)
+      await second('sections',undefined,403)
+      await second('auth/change-password',{newPassword:fields.password},400)
+      const {user} = await second('auth/change-password',{newPassword:'second-new-123'})
+      assert.equal(user.isSuperAdmin,false)
+      assert.equal(user.role,'admin')
+      assert.equal((await second('sections')).sections.length,blank ? 0 : 2)
+      const teacher = await second('sections/teachers',{username:'newteacher',displayName:'任课教师',password:'staff-pass'})
+      await second('sections',{name:'验证班',term:'2027秋',staff:[teacher.id]})
+      const staff = await login('newteacher','staff-pass')
+      await staff('auth/change-password',{newPassword:'new-staff-pass'})
+      await staff(pathAdmins,undefined,403)
+      if (!blank) await (await login('student01','Demo2027!'))(pathAdmins,undefined,403)
+      await second(pathAdmins,undefined,403)
+      await second(pathAdmins,{...fields,username:'third'},403)
+      await second('sections/teachers',{id:owner.id,displayName:'x',disabled:true},404)
+      await second('admin/users/'+owner.id+'/reset-password',{password:'temp-weak'},404)
+      for (const [suffix,body,method] of [['',{disabled:true},'PATCH'],['/reset-password',{password:'try-reset'},'POST'],['',{confirm:'admin'},'DELETE']]) {
+        await second(base+suffix,body,403,method)
+        await root(pathAdmins+'/'+owner.id+suffix,body,403,method)
+        await root(pathAdmins+'/'+teacher.id+suffix,body,404,method)
+      }
+      assert.equal((await root(pathAdmins)).accounts.length,2)
+      await root(base,{disabled:true},200,'PATCH')
+      await second('auth/me',undefined,401)
+      await api('auth/login',{username:'second',password:'second-new-123'},401)
+      await root(base,{disabled:false},200,'PATCH')
+      const resumed = await login('second','second-new-123')
+      await root(base+'/reset-password',{password:'reset-temp'})
+      await resumed('auth/me',undefined,401)
+      const reset = await login('second','reset-temp')
+      await reset('sections',undefined,403)
+      await root(base,{confirm:'wrong'},400,'DELETE')
+      await root(base,{confirm:'second'},200,'DELETE')
+      await reset('auth/me',undefined,401)
+      await root(pathAdmins,{...fields,username:'retained'},201)
+    })
+  }
+  await withDemo(dir,['--reset'],async (_,login) => {
+    const root = await login('admin','Demo2027!')
+    assert.equal((await root(pathAdmins)).accounts.length,1)
+  })
+  await withDemo(dir,['--blank'],async (_,login) => {
+    const root = await login('admin','owner-password')
+    assert.equal((await root(pathAdmins)).accounts.length,2)
+  })
+  await withDemo(dir,['--blank','--reset'],async (_,login) => {
+    const root = await login('admin',boot())
+    await root('auth/change-password',{newPassword:'owner-reset'})
+    assert.equal((await root(pathAdmins)).accounts.length,1)
+  })
+})
+
 test('Blank reset refuses another mode’s data before moving files', async t => {
   const dir = fixture(t)
   const folder = path.join(dir,'blank-demo-data')

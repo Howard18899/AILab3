@@ -56,3 +56,32 @@ test('Formal startup creates only an administrator and supports section setup wi
   await request('sections/'+group.id+'/archive',{archived:false})
   assert.equal((await request('admin/course/exports/'+job.jobId+'?sectionId='+group.id)).status,'cancelled')
 })
+
+test('Formal administrators share operations but only the unique owner manages accounts',async()=>{
+  async function send(route,cookie='',body,status=200) {
+    const r=await fetch(url+route,{method:body?'POST':'GET',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify(body)})
+    const data=await r.json()
+    assert.equal(r.status,status,data.error)
+    return {...data,cookie:r.headers.get('set-cookie')?.split(';')[0]}
+  }
+  const owner=await send('auth/login','',{username:'admin',password:process.env.ADMIN_PASSWORD})
+  assert.equal(owner.user.isSuperAdmin,true)
+  const account={username:'coadmin',displayName:'共同管理',password:randomUUID()}
+  const path='admin/administrators'
+  await send(path,owner.cookie,account,201)
+  const ordinary=await send('auth/login','',account)
+  await send('auth/change-password',ordinary.cookie,{newPassword:randomUUID()})
+  await send('admin/runtime-settings',ordinary.cookie)
+  await send('sections/accounts',ordinary.cookie)
+  await send(path,ordinary.cookie,undefined,403)
+  const list=await send(path,owner.cookie)
+  assert.equal(list.accounts.filter(a=>a.isSuperAdmin).length,1)
+  assert.ok(!JSON.stringify(list.accounts).includes('password_hash'))
+  assert.ok(!JSON.stringify(db.prepare('SELECT * FROM audit_logs').all()).includes(account.password))
+  assert.throws(()=>db.exec("UPDATE users SET is_super_admin=1 WHERE username='coadmin'"))
+  assert.throws(()=>db.exec('UPDATE users SET disabled=1 WHERE is_super_admin=1'))
+  assert.throws(()=>db.exec('DELETE FROM users WHERE is_super_admin=1'))
+  const {ensureAdmin}=await import('../server/db.js')
+  await ensureAdmin()
+  assert.equal(db.prepare("SELECT count(*) n FROM users WHERE role='admin'").get().n,2)
+})

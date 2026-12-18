@@ -60,7 +60,8 @@ try {
   await once(probe,'listening')
 } catch (e) {
   if(e.code==='EADDRINUSE' && !reset) {
-    const running=await fetch(url+'/lab-api/mode',{signal:AbortSignal.timeout(2000)}).then(r=>r.json()).catch(()=>null)
+    const running=await fetch(url+'/lab-api/mode',{signal:AbortSignal.timeout(2000)})
+      .then(r=>r.headers.get('X-AILab-Version')==='3' ? r.json() : null).catch(()=>null)
     if(running?.demo===true && Boolean(running.blankDemo)===config.blankDemo) {
       console.log(mode+'已在运行，地址为 '+url)
       show()

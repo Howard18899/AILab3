@@ -4,6 +4,7 @@ import { api, selectSection } from './api.js'
 const StudentDashboard=defineAsyncComponent(()=>import('./components/StudentDashboard.vue'))
 const StudentModelUsage=defineAsyncComponent(()=>import('./components/StudentModelUsage.vue'))
 const AdminDashboard=defineAsyncComponent(()=>import('./components/AdminDashboard.vue'))
+const Administrators=defineAsyncComponent(()=>import('./components/Administrators.vue'))
 const StudentCourse=defineAsyncComponent(()=>import('./components/StudentCourse.vue'))
 const AdminCourse=defineAsyncComponent(()=>import('./components/AdminCourse.vue'))
 import PasswordChange from './components/PasswordChange.vue'
@@ -99,7 +100,8 @@ function defaultSection(userValue = user.value) {
 
 function restoreSection(userValue) {
   const allowed = userValue.role !== 'student'
-    ? ['home','course','manage','teamwork','public-resources',...(userValue.role==='admin'&&!demo.value?['operations']:[])]
+    ? ['home','course','manage','teamwork','public-resources',...(userValue.role==='admin'&&!demo.value?['operations']:[]),
+       ...(userValue.isSuperAdmin ? ['administrators'] : [])]
     : ['workspace','course','public-resources','model-usage',...(userValue.teamworkEnabled?['teamwork']:[])]
   if (!allowed.includes(section.value)) section.value = defaultSection(userValue)
 }
@@ -240,6 +242,7 @@ onMounted(() => {
           <button :class="{active:section==='home'}" @click="navigate('home')">教学概览</button>
           <button :class="{active:section==='manage'}" @click="navigate('manage')">{{ admin?'教学班管理':'班级成员' }}</button>
           <button v-if="admin && !demo" :class="{active:section==='operations'}" @click="navigate('operations')">运行管理</button>
+          <button v-if="user.isSuperAdmin" :class="{active:section==='administrators'}" @click="navigate('administrators')">管理员账号</button>
         </template>
         <template v-else>
           <button :class="{active:section==='workspace'}" @click="navigate('workspace')">实验工作区</button>
@@ -250,7 +253,7 @@ onMounted(() => {
         <button :class="{ active: section === 'public-resources' }" @click="openPublicResources">公共素材</button>
       </nav>
       <div class="topbar-user">
-        <span class="role-pill">{{ blankDemo?'空白演示 · ':demo?'演示 · ':'' }}{{ admin?'管理员':staff?'教师':'学生' }}</span>
+        <span class="role-pill">{{ blankDemo?'空白演示 · ':demo?'演示 · ':'' }}{{ user.isSuperAdmin?'超级管理员':admin?'普通管理员':staff?'教师':'学生' }}</span>
         <div class="user-copy"><strong>{{ user.displayName }}</strong><span>@{{ user.username }}</span></div>
         <button v-if="!user.mustChangePassword" class="topbar-password" @click="showPasswordChange = true">修改密码</button>
         <button class="icon-button" title="退出登录" @click="logout">↗</button>
@@ -262,6 +265,7 @@ onMounted(() => {
     <PasswordChange v-if="user.mustChangePassword || showPasswordChange" :user="user" :forced="user.mustChangePassword" @changed="passwordChanged" @cancel="showPasswordChange = false" />
     <PublicResources v-else-if="section === 'public-resources'" :admin="user.role === 'admin'" @notify="notify" />
     <AdminDashboard v-else-if="admin && !demo && section==='operations'" @notify="notify" />
+    <Administrators v-else-if="user.isSuperAdmin && section==='administrators'" @notify="notify" />
     <StudentDashboard v-else-if="!staff && !demo && section==='workspace'" :user="user" @notify="notify" />
     <LocalFiles v-else-if="!staff && demo && section==='model-usage'" usage @notify="notify" />
     <StudentModelUsage v-else-if="!staff && !demo && section==='model-usage'" @notify="notify" />

@@ -1,4 +1,11 @@
 node_modules/
+.runtime/
+backups/
+*.pem
+*.key
+deploy/linux/api-data/
+deploy/linux/compose.yml
+deploy/linux/*.env
 dist/
 data/
 releases/

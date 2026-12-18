@@ -151,6 +151,7 @@ export function iaaaRouter({ cookieOptions, fetchImpl = fetch }) {
     }
     // Only the identity returned by server-side validation can select an account.
     const user = findUserByUsername(identityId)
+    if (user?.role === 'admin') return page(res, 403, '请使用管理账号登录', '管理员请使用平台账号和密码登录。')
     if (!user || user.disabled) {
       return page(res, 403, '账号尚未开通或已停用', '请联系课程老师确认该学号对应的平台账号已开通。')
     }

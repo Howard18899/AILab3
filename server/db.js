@@ -277,6 +277,19 @@ if (userSchema.includes("role IN") && !userSchema.includes("'teacher'")) {
   } finally { db.exec('PRAGMA foreign_keys=ON') }
 }
 
+// Keep the existing role so all teaching and operational permissions stay identical.
+if (!db.prepare('PRAGMA table_info(users)').all().some(c => c.name === 'is_super_admin')) {
+  db.exec(`ALTER TABLE users ADD COLUMN is_super_admin INTEGER NOT NULL DEFAULT 0
+    CHECK (is_super_admin = 0 OR (is_super_admin = 1 AND role = 'admin' AND disabled = 0))`)
+}
+db.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS one_super_admin ON users(is_super_admin) WHERE is_super_admin = 1;
+  CREATE TRIGGER IF NOT EXISTS protect_super_delete BEFORE DELETE ON users
+    WHEN OLD.is_super_admin = 1 BEGIN SELECT RAISE(ABORT, '不能删除超级管理员'); END;
+  CREATE TRIGGER IF NOT EXISTS protect_super_role BEFORE UPDATE OF is_super_admin ON users
+    WHEN OLD.is_super_admin = 1 AND NEW.is_super_admin != 1 BEGIN SELECT RAISE(ABORT, '不能撤销超级管理员'); END;
+`)
+
 const runtimeSettingDefaults = {
   CLAUDE_CODE_ATTRIBUTION_HEADER: config.claudeCodeAttributionHeader,
   CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: config.claudeCodeDisableExperimentalBetas,
@@ -493,6 +506,7 @@ export function publicUser(row) {
     username: row.username,
     displayName: row.display_name,
     role: row.role,
+    isSuperAdmin: row.role === 'admin' && row.is_super_admin === 1,
     disabled: Boolean(row.disabled),
     teamworkEnabled: Boolean(row.teamwork_enabled),
     mustChangePassword: Boolean(row.must_change_password),
@@ -511,15 +525,21 @@ export function findUserById(id) {
 }
 
 export async function ensureAdmin() {
-  const existing = db.prepare("SELECT * FROM users WHERE role = 'admin' LIMIT 1").get()
-  if (existing) return
+  if (db.prepare('SELECT 1 FROM users WHERE is_super_admin=1').get()) return
+  // Legacy installations have a single admin, possibly with a custom username.
+  const existing = db.prepare("SELECT id,disabled FROM users WHERE role='admin' ORDER BY id LIMIT 2").all()
+  if (existing.length) {
+    if (existing.length !== 1 || existing[0].disabled) throw new Error('旧库管理员不唯一或已禁用，请核对账号后再升级')
+    db.prepare("UPDATE users SET is_super_admin=1 WHERE id=? AND role='admin'").run(existing[0].id)
+    return
+  }
 
   const generated = !config.adminPassword
   const password = config.adminPassword || randomPassword(20)
   const passwordHash = await hashPassword(password)
   db.prepare(`INSERT INTO users
-    (username, display_name, password_hash, role, disabled, must_change_password, created_at)
-    VALUES (?, ?, ?, 'admin', 0, ?, ?)`)
+    (username, display_name, password_hash, role, disabled, must_change_password, created_at, is_super_admin)
+    VALUES (?, ?, ?, 'admin', 0, ?, ?, 1)`)
     .run(config.adminUsername, '课程管理员', passwordHash, generated ? 1 : 0, now())
 
   if (generated) {
