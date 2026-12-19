@@ -41,7 +41,7 @@ import { teamKeys } from './team-keys.js'
 import { sectionRouter } from './section-routes.js'
 import { administratorRouter } from './administrator-routes.js'
 import { courseScope, teachingOnly, enroll, sectionFor, teamScope } from './sections.js'
-import { demoRouter, initializeDemo, demoGit } from './demo.js'
+import { demoRouter, initializeDemo, demoGit, sampleAdminUsername } from './demo.js'
 
 // Cookies on 127.0.0.1 are shared across ports, so each mode needs a distinct name.
 const sessionCookie = config.blankDemo ? 'ailab_blank_session' : config.demo ? 'ailab_demo_session' : 'vibe_session'
@@ -358,11 +358,16 @@ app.use('/lab-api', sameOrigin)
 app.use('/lab-api/admin/administrators', auth, adminOnly, administratorRouter())
 app.use('/lab-api', publicResourceRouter({ auth, adminOnly, audit }))
 app.use('/lab-api', feedbackRouter({ auth, adminOnly, audit }))
-app.get('/lab-api/mode', (_req,res)=>res.set('X-AILab-Version','3').json({
-  demo: config.demo,
-  blankDemo: config.blankDemo,
-  initialSetup: config.blankDemo && Boolean(findUserByUsername(config.adminUsername)?.must_change_password)
-}))
+app.get('/lab-api/mode', (_req, res) => {
+  res.set('X-AILab-Version','3')
+  if (config.demo) res.set('X-AILab-Demo-Instance',config.demoInstance)
+  res.json({
+    demo: config.demo,
+    blankDemo: config.blankDemo,
+    initialSetup: config.blankDemo && Boolean(findUserByUsername(config.adminUsername)?.must_change_password),
+    ...(config.demo && !config.blankDemo ? {sampleAdmin:sampleAdminUsername()} : {})
+  })
+})
 app.use('/lab-api',sectionRouter({auth,adminOnly,cancelExports:cancelSectionExports}))
 app.use('/lab-api',courseRouter({auth,adminOnly:[teachingOnly,courseScope],readyStudent:[readyStudent,courseScope],audit,scope:courseScope}))
 const teamOptions={auth,adminOnly:teachingOnly,readyStudent,audit,scope:teamScope,...(config.demo ? {git:demoGit}: {})}
@@ -1233,6 +1238,9 @@ app.get('/lab-api/admin/logs', auth, adminOnly, (_req, res) => {
 app.use('/lab-api', (_req, res) => res.status(404).json({ error: '接口不存在' }))
 
 if (fs.existsSync(distDir)) {
+  if (config.demo) app.get(['/', '/index.html'], (_req,res) => {
+    res.set('Cache-Control','no-store').sendFile(path.join(distDir,'index.html'))
+  })
   app.use(express.static(distDir, { index: false, maxAge: '1h' }))
   app.use((req, res, next) => {
     if (req.method !== 'GET') return next()

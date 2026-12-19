@@ -30,7 +30,11 @@ after(async()=>{
   if (path.dirname(fixture)===path.resolve(root) && path.basename(fixture).startsWith('section-test-')) fs.rmSync(fixture,{recursive:true,force:true,maxRetries:4})
 })
 test('Formal startup creates only an administrator and supports section setup without demo routes',async()=>{
-  assert.equal((await (await fetch(url+'mode')).json()).demo,false)
+  const mode = await fetch(url+'mode')
+  assert.equal(mode.headers.get('x-ailab-demo-instance'),null)
+  const details = await mode.json()
+  assert.equal(details.demo,false)
+  assert.ok(!('sampleAdmin' in details))
   assert.equal(db.prepare('SELECT count(*) n FROM users').get().n,1)
   const login=await fetch(url+'auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'admin',password:process.env.ADMIN_PASSWORD})})
   assert.equal(login.status,200)

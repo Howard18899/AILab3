@@ -16,12 +16,41 @@ function put(file,text) {
   fs.mkdirSync(path.dirname(file),{recursive:true})
   fs.writeFileSync(file,text)
 }
+// Store the original account ID once. A disabled, reset or deleted sample
+// administrator must never be replaced or restored on the next launch.
+export function sampleAdminUsername() {
+  if (!config.demo || config.blankDemo) return null
+  return db.prepare(`SELECT u.username FROM users u JOIN platform_settings s
+    ON s.key='SAMPLE_REGULAR_ADMIN_ID' AND u.id=CAST(s.value AS INTEGER)
+    WHERE u.role='admin' AND u.is_super_admin=0 AND u.disabled=0 AND u.must_change_password=0`)
+    .get()?.username ?? null
+}
+
+async function ensureSampleAdmin() {
+  const exists = db.prepare("SELECT 1 FROM platform_settings WHERE key='SAMPLE_REGULAR_ADMIN_ID'")
+  if (exists.get()) return
+  const hash = await hashPassword(config.adminPassword)
+  transaction(() => {
+    if (exists.get()) return
+    const occupied = db.prepare('SELECT 1 FROM users WHERE username=?')
+    let name = 'demo_admin'
+    for (let n=2; occupied.get(name); n++) name = 'demo_admin' + n
+    const created = now()
+    const {lastInsertRowid} = db.prepare(`INSERT INTO users
+      (username,display_name,role,password_hash,must_change_password,is_super_admin,created_at)
+      VALUES (?, '教学管理员', 'admin', ?, 0, 0, ?)`).run(name, hash, created)
+    db.prepare("INSERT INTO platform_settings(key,value,updated_at) VALUES ('SAMPLE_REGULAR_ADMIN_ID',?,?)")
+      .run(String(lastInsertRowid), created)
+  })
+}
+
 export async function initializeDemo() {
   check(config.demo)
   db.exec('CREATE TABLE IF NOT EXISTS demo_usage(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,weekly INTEGER NOT NULL,used INTEGER NOT NULL)')
   const ready = db.prepare("SELECT key FROM platform_settings WHERE key IN ('SAMPLE_READY','BLANK_DEMO_READY') AND value='1'").all()
   if (ready.length) {
     check(ready.length === 1 && ready[0].key === config.demoMarker, '演示数据与运行模式不匹配')
+    if (!config.blankDemo) await ensureSampleAdmin()
     return
   }
   const markReady = db.prepare("INSERT INTO platform_settings(key,value,updated_at) VALUES(?,'1',?)")
@@ -96,6 +125,7 @@ export async function initializeDemo() {
     }
     markReady.run(config.demoMarker, base)
   })
+  await ensureSampleAdmin()
 }
 
 function teamDir(teamId) { return path.join(config.dataDir,'demo-teams',String(Number(teamId))) }

@@ -3,6 +3,15 @@ const demo = process.argv.includes('--demo')
 const blankDemo = demo && process.argv.includes('--blank')
 if (!demo) dotenv.config({ quiet: true, path:process.env.DOTENV_CONFIG_PATH || '.env' })
 import path from 'node:path'
+import fs from 'node:fs'
+import { createHash } from 'node:crypto'
+
+// Local copies often share a port. Identify the actual folder and compiled UI
+// without exposing the Windows path in the demo response.
+const demoInstance = demo ? createHash('sha256')
+  .update(fs.realpathSync(process.cwd()))
+  .update(fs.existsSync('dist/index.html') ? fs.readFileSync('dist/index.html') : '')
+  .digest('hex') : null
 
 const integer = (value, fallback) => {
   const parsed = Number.parseInt(value ?? '', 10)
@@ -40,6 +49,7 @@ if (!imageVersionCatalog.some((entry) => entry.id === defaultStudentImageVersion
 export const config = {
   demo,
   blankDemo,
+  demoInstance,
   demoMarker: blankDemo ? 'BLANK_DEMO_READY' : 'SAMPLE_READY',
   host: demo ? '127.0.0.1' : process.env.HOST || '127.0.0.1',
   port: demo ? (blankDemo ? 6769 : 6768) : integer(process.env.PORT, 6767),

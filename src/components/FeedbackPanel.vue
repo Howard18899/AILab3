@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { api, formatTime } from '../api.js'
 
-const props = defineProps({ admin: Boolean, guest: Boolean })
+const props = defineProps({ admin: Boolean, guest: Boolean, shortcut: Boolean })
 const emit = defineEmits(['login'])
 const states = { pending: '待处理', processing: '处理中', resolved: '已处理' }
 const dialog = ref(null)
@@ -112,8 +112,8 @@ async function save(item) {
 </script>
 
 <template>
-  <button class="button secondary" type="button" @click="open">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+  <button :class="shortcut ? 'feedback-shortcut' : 'button primary'" type="button" @click="open">
+    <svg v-if="!shortcut" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
       <path d="M20 4H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h4v4l5-4h7a1 1 0 0 0 1-1V5a1 1 0 0 0-1-1Z"/><path d="M8 9h8m-8 4h5"/>
     </svg>
     {{ admin ? '反馈管理' : '反馈' }}
@@ -164,7 +164,7 @@ async function save(item) {
           <p v-if="notice" class="success" role="status">{{ notice }}</p>
           <p v-if="error && !editing" class="error" role="alert">{{ error }}</p>
           <p v-if="loading" class="empty">正在读取…</p>
-          <p v-else-if="!items.length && !error" class="empty">{{ admin ? '暂无符合条件的反馈' : '你还没有提交过反馈' }}</p>
+          <p v-else-if="!items.length && !error" class="empty">{{ admin ? (filter ? '暂无符合条件的反馈' : '还没有反馈。学生或教师提交后，反馈会显示在这里。') : '你还没有提交过反馈' }}</p>
           <article v-for="item in items" :key="item.id">
             <div class="row">
               <strong v-if="admin">{{ item.anonymous ? '匿名反馈' : item.username ? item.displayName + ' · @' + item.username : '原账号已删除' }}</strong>
@@ -210,6 +210,8 @@ async function save(item) {
 </template>
 
 <style scoped>
+.topbar-nav .feedback-shortcut { color: var(--orange-dark); }
+.topbar-nav .feedback-shortcut:hover { border-bottom-color: var(--orange); }
 .feedback-panel {
   padding: 0;
   width: min(540px, calc(100% - 28px));

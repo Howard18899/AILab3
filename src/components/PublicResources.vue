@@ -65,7 +65,7 @@ onMounted(refresh)
 <template>
   <main class="dashboard public-resources-page" :class="{ standalone }">
     <section class="section-heading public-resources-heading">
-      <div><p class="overline">PUBLIC DOWNLOADS</p><h1>公共素材</h1><p>操作手册、初始密码说明等课程文件，无需登录即可下载。</p></div>
+      <div><p class="overline">PUBLIC DOWNLOADS</p><h1>公共素材</h1><p>课程文件无需登录即可下载。{{ admin ? '点击「反馈管理」查看和回复师生意见。' : '学生和教师登录后可提交反馈、查看进度与回复。' }}</p></div>
       <div class="public-resource-actions">
         <FeedbackPanel :admin="admin" :guest="standalone" @login="emit('back')" />
         <label v-if="admin" class="upload-button" :class="{ disabled: busy }">{{ busy ? '上传中…' : '上传文件' }}<input type="file" multiple :disabled="busy" @change="upload"></label>

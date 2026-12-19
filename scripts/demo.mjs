@@ -61,14 +61,14 @@ try {
 } catch (e) {
   if(e.code==='EADDRINUSE' && !reset) {
     const running=await fetch(url+'/lab-api/mode',{signal:AbortSignal.timeout(2000)})
-      .then(r=>r.headers.get('X-AILab-Version')==='3' ? r.json() : null).catch(()=>null)
+      .then(r=>r.headers.get('X-AILab-Demo-Instance')===config.demoInstance ? r.json() : null).catch(()=>null)
     if(running?.demo===true && Boolean(running.blankDemo)===config.blankDemo) {
       console.log(mode+'已在运行，地址为 '+url)
       show()
       process.exit(0)
     }
   }
-  console.error('本机端口 '+config.port+' 已被占用或无法使用。请先关闭已启动的'+mode+'服务。')
+  console.error('本机端口 '+config.port+' 已由其他目录或旧版演示占用，或无法使用。请先关闭原来的演示窗口，再从当前文件夹启动'+mode+'。无需重置数据。')
   process.exit(1)
 }
 try {

@@ -67,7 +67,7 @@ async function withDemo(dir, flags, callback) {
       return res.json()
     }
     const api = (...args) => request('',...args)
-    await callback(api, (username,password) => api('auth/login',{username,password}))
+    await callback(api, (username,password) => api('auth/login',{username,password}), origin)
   } finally {
     if (child.connected) child.disconnect()
     if (child.exitCode === null && child.signalCode === null) {
@@ -85,7 +85,7 @@ function assertEmpty(folder) {
   readDb(folder, db => {
     assert.deepEqual(db.prepare('SELECT role FROM users').all().map(r=>r.role), ['admin'])
     for (const table of ['sections','enrollments','course_lessons','lesson_materials','assignment_submissions',
-      'teams','team_assignments','demo_usage','audit_logs']) {
+      'teams','team_assignments','demo_usage','audit_logs','feedback','feedback_replies']) {
       assert.equal(db.prepare('SELECT count(*) AS n FROM '+table).get().n, 0, table)
     }
   })
@@ -162,7 +162,7 @@ test('Blank demo starts with only admin, preserves manual classes and submission
   })
   const report = fs.readdirSync(path.join(backup,'workspaces'),{recursive:true}).find(name=>name.endsWith('report.txt'))
   assert.equal(fs.readFileSync(path.join(backup,'workspaces',report),'utf8'),'student answer')
-  readDb(path.join(dir,'demo-data'),db=>assert.equal(db.prepare('SELECT count(*) n FROM users').get().n,64))
+  readDb(path.join(dir,'demo-data'),db=>assert.equal(db.prepare('SELECT count(*) n FROM users').get().n,65))
   assert.ok(!fs.existsSync(path.join(dir,'data')))
   assert.ok(!fs.existsSync(path.join(dir,'demo-backups')))
 })
@@ -208,7 +208,7 @@ test('Both demo launchers protect administrator accounts and reset only their ow
         await root(pathAdmins+'/'+owner.id+suffix,body,403,method)
         await root(pathAdmins+'/'+teacher.id+suffix,body,404,method)
       }
-      assert.equal((await root(pathAdmins)).accounts.length,2)
+      assert.equal((await root(pathAdmins)).accounts.length,blank ? 2 : 3)
       await root(base,{disabled:true},200,'PATCH')
       await second('auth/me',undefined,401)
       await api('auth/login',{username:'second',password:'second-new-123'},401)
@@ -226,7 +226,9 @@ test('Both demo launchers protect administrator accounts and reset only their ow
   }
   await withDemo(dir,['--reset'],async (_,login) => {
     const root = await login('admin','Demo2027!')
-    assert.equal((await root(pathAdmins)).accounts.length,1)
+    assert.equal((await root(pathAdmins)).accounts.length,2)
+    const regular = await login('demo_admin','Demo2027!')
+    assert.equal((await regular('auth/me')).user.isSuperAdmin,false)
   })
   await withDemo(dir,['--blank'],async (_,login) => {
     const root = await login('admin','owner-password')
@@ -236,6 +238,60 @@ test('Both demo launchers protect administrator accounts and reset only their ow
     const root = await login('admin',boot())
     await root('auth/change-password',{newPassword:'owner-reset'})
     assert.equal((await root(pathAdmins)).accounts.length,1)
+  })
+})
+
+test('Sample admin can respond but cannot manage accounts. Old demos upgrade once without overwriting accounts', async t => {
+  const dir = fixture(t)
+  const password = 'Demo2027!'
+  let instance, ticket
+  await withDemo(dir, [], async (api, login, origin) => {
+    const mode = await fetch(origin+'/lab-api/mode')
+    instance = mode.headers.get('x-ailab-demo-instance')
+    assert.ok(instance)
+    assert.equal((await mode.json()).sampleAdmin,'demo_admin')
+    assert.equal((await fetch(origin+'/')).headers.get('cache-control'),'no-store')
+    const admin = await login('demo_admin',password)
+    const me = (await admin('auth/me')).user
+    assert.equal(me.role,'admin')
+    assert.equal(me.isSuperAdmin,false)
+    assert.equal(me.mustChangePassword,false)
+    await admin('admin/administrators',undefined,403)
+    const student = await login('student01',password)
+    ticket = await student('feedback',{content:'请补充实验示例',anonymous:true},201)
+    const item = (await admin('admin/feedback')).items[0]
+    assert.equal(item.id,ticket.id)
+    assert.equal(item.username,null)
+    await admin('admin/feedback/'+ticket.id,{status:'resolved',version:0,reply:'已提供示例'},200,'PATCH')
+  })
+  // Simulate an existing installation whose preferred name was already in use.
+  const db = new DatabaseSync(path.join(dir,'demo-data','platform.sqlite'))
+  try {
+    db.exec("DELETE FROM platform_settings WHERE key='SAMPLE_REGULAR_ADMIN_ID'; UPDATE users SET disabled=1 WHERE username='demo_admin'")
+  } finally { db.close() }
+  await withDemo(dir, [], async (api,login,origin) => {
+    assert.equal((await fetch(origin+'/lab-api/mode')).headers.get('x-ailab-demo-instance'),instance)
+    assert.equal((await api('mode')).sampleAdmin,'demo_admin2')
+    await api('auth/login',{username:'demo_admin',password},401)
+    const student = await login('student01',password)
+    const progress = (await student('feedback/mine')).items[0]
+    assert.equal(progress.id,ticket.id)
+    assert.equal(progress.replies[0].content,'已提供示例')
+    const admin = await login('demo_admin2',password)
+    assert.deepEqual((await admin('sections')).sections.map(s=>s.count),[30,30])
+    await admin('auth/change-password',{newPassword:'Changed-123!'})
+  })
+  await withDemo(dir, [], async (api,login) => {
+    await api('auth/login',{username:'demo_admin2',password},401)
+    const regular = await login('demo_admin2','Changed-123!')
+    const owner = await login('admin',password)
+    const {user} = await regular('auth/me')
+    await owner('admin/administrators/'+user.id,{confirm:'demo_admin2'},200,'DELETE')
+  })
+  await withDemo(dir, [], async (api,login) => {
+    assert.equal((await api('mode')).sampleAdmin,null)
+    const owner = await login('admin',password)
+    assert.equal((await owner('admin/administrators')).accounts.length,2)
   })
 })
 

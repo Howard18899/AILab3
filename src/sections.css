@@ -7,7 +7,10 @@
 .first-class li::before { content:counter(step,decimal-leading-zero); grid-row:1/3; color:#48602a; background:#edf2d7; padding:7px 10px; border-radius:10px; font-size:14px; font-weight:700; align-self:start }
 .first-class p { margin:0; color:#606557; font-size:14px; line-height:1.65 }
 .sample-login div,.bar,.switch-tabs,.class-strip,.school-head {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
-.sample-login div {gap:6px;margin-top:10px}
+.sample-login div {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:10px}
+.sample-login div button {padding:8px 3px;font-size:13px}
+.sample-login button:disabled {cursor:default}
+@media (max-width:380px) {.sample-login div {grid-template-columns:repeat(2,minmax(0,1fr))}}
 .sample-login button,.bar button:not(.button),.person>button,.makeups button,.local-entry button {padding:7px 11px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;font-size:13px;font-weight:600}
 .sample-login button:hover,.person button:hover,.bar button:not(.button):hover,.local-entry button:hover {background:var(--lime);color:var(--ink)}
 .class-strip {width:min(1240px,calc(100% - 48px)); margin:20px auto 0;gap:12px 20px;color:#55594e;font-size:13px}

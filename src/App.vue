@@ -9,6 +9,7 @@ const StudentCourse=defineAsyncComponent(()=>import('./components/StudentCourse.
 const AdminCourse=defineAsyncComponent(()=>import('./components/AdminCourse.vue'))
 import PasswordChange from './components/PasswordChange.vue'
 import PublicResources from './components/PublicResources.vue'
+import FeedbackPanel from './components/FeedbackPanel.vue'
 import StudentAnnouncement from './components/StudentAnnouncement.vue'
 
 import TeamHistory from './components/TeamHistory.vue'
@@ -20,6 +21,11 @@ import './sections.css'
 const demo = ref(false)
 const blankDemo = ref(false)
 const initialSetup = ref(false)
+const sampleAdmin = ref(null)
+const sampleAccounts = computed(() => [
+  ['admin','超级管理员'], ['teacher01','周一班教师'], ['student01','周一班学生'],
+  [sampleAdmin.value,'普通管理员'], ['teacher03','双班教师'], ['student31','周三班学生']
+])
 const groups = ref([])
 const currentId = ref(null)
 const active = computed(()=>groups.value.find(g=>g.id===currentId.value))
@@ -118,6 +124,8 @@ async function loadUser() {
     demo.value = mode.demo
     blankDemo.value = mode.blankDemo
     initialSetup.value = mode.initialSetup
+    sampleAdmin.value = mode.sampleAdmin
+    if (demo.value && !blankDemo.value) document.title = 'AILab4 · 预设演示'
     if (blankDemo.value) document.title = '空白演示 · 课程实验室'
     user.value = (await api('/lab-api/auth/me')).user
     await refresh()
@@ -152,6 +160,13 @@ async function logout() {
   select(null)
   loadingGroups.value=false
   showPasswordChange.value = false
+  if (demo.value) {
+    section.value = defaultSection()
+    if (!blankDemo.value) {
+      try { sampleAdmin.value = (await api('/lab-api/mode')).sampleAdmin }
+      catch { sampleAdmin.value = null }
+    }
+  }
 }
 
 function openPublicResources() {
@@ -212,8 +227,12 @@ onMounted(() => {
           <code>blank-demo-data\bootstrap-admin.txt</code>
         </div>
         <div v-else-if="demo && !blankDemo" class="sample-login">
-          <strong>本地演示 · 快速登录</strong>
-          <div><button v-for="[id,name] in [['admin','管理员'],['teacher01','周一班教师'],['teacher03','双班教师'],['student01','周一班学生'],['student31','周三班学生']]" :key="id" type="button" :disabled="loginBusy" @click="sample(id)">{{ name }}</button></div>
+          <strong>AILab4 · 预设演示 · 快速登录</strong>
+          <div>
+            <button v-for="[id,name] in sampleAccounts" :key="name" type="button"
+              :disabled="loginBusy || !id" :title="id || '演示账号已停用、已删除或需要手动登录'"
+              @click="sample(id)">{{ name }}</button>
+          </div>
         </div>
         <label>
           <span>账号</span>
@@ -227,7 +246,7 @@ onMounted(() => {
         <button class="button primary wide" :disabled="loginBusy">
           <span>{{ loginBusy ? '正在登录…' : '进入实验室' }}</span><span v-if="!loginBusy">→</span>
         </button>
-        <button type="button" class="button secondary wide" @click="openPublicResources">免登录下载公共素材 →</button>
+        <button type="button" class="button secondary wide" @click="openPublicResources">{{ demo ? '公共素材与反馈' : '免登录下载公共素材' }} →</button>
       </form>
     </section>
   </main>
@@ -251,6 +270,7 @@ onMounted(() => {
         <button :class="{active:section==='course'}" @click="navigate('course')">{{ staff?'课程与作业':'课程资料' }}</button>
         <button v-if="staff || user.teamworkEnabled" :class="{active:section==='teamwork'}" @click="navigate('teamwork')">{{ staff?'团队管理':'团队协作' }}</button>
         <button :class="{ active: section === 'public-resources' }" @click="openPublicResources">公共素材</button>
+        <FeedbackPanel v-if="demo && section !== 'public-resources'" :admin="admin" shortcut />
       </nav>
       <div class="topbar-user">
         <span class="role-pill">{{ blankDemo?'空白演示 · ':demo?'演示 · ':'' }}{{ user.isSuperAdmin?'超级管理员':admin?'普通管理员':staff?'教师':'学生' }}</span>
