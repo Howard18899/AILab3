@@ -1,4 +1,4 @@
-param([ValidateSet('setup','formal','blank')][string]$Action)
+param([ValidateSet('setup','formal','blank','sample')][string]$Action)
 . "$PSScriptRoot\common.ps1"
 $folder = Join-Path $env:LOCALAPPDATA ('AILab3\Member\'+$cfg.site)
 if ($cfg.site -cnotmatch '^[0-9a-f]{16}$') {throw '站点标识无效。'}
@@ -30,8 +30,9 @@ if ($Action -eq 'setup') {
 if (!(Test-Path -LiteralPath "$key.pub") -or !(Test-Path -LiteralPath $key)) {throw '请先双击「首次配置.cmd」，将公钥发给负责人授权。'}
 $device = Read-MemberPublicKey (Get-Content -Raw -LiteralPath "$key.pub")
 $blank = $Action -eq 'blank'
-$remote = if ($blank) {6769} else {6767}
-$label = if ($blank) {'空白演示'} else {'正式平台'}
+$sample = $Action -eq 'sample'
+$remote = if ($blank) {6769} elseif ($sample) {6768} else {6767}
+$label = if ($blank) {'空白演示'} elseif ($sample) {'预设演示'} else {'正式平台'}
 $socket = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
 $socket.Start()
 $port = $socket.LocalEndpoint.Port
@@ -60,7 +61,7 @@ try {
             if ($i -ge 8 -and (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Where-Object OwningProcess -eq $proc.Id)) {break}
             continue
         }
-        if ($version -ne '3' -or $mode.blankDemo -ne $blank -or $mode.demo -ne $blank) {throw '平台版本或模式不符，已停止。'}
+        if ($version -ne '3' -or $mode.blankDemo -ne $blank -or $mode.demo -ne ($blank -or $sample)) {throw '平台版本或模式不符，已停止。'}
         if ($blank -and $mode.initialSetup) {throw '请等待负责人完成空白演示的首次初始化。'}
         if ($proc.HasExited) {throw '连接已中断，请重新打开。'}
         $ready=$true
@@ -68,7 +69,7 @@ try {
     }
     if (!$ready) {throw '平台未响应，请让负责人核对该入口的授权和平台状态。'}
     Write-Host "已连接 $label    $url"
-    Write-Host '请使用个人平台账号登录。保留本窗口，结束使用时先退出网页账号，再关闭本窗口。'
+    Write-Host '预设演示可快捷登录，其他入口使用个人账号。使用期间保留窗口，结束后先退出网页账号，再关闭窗口。'
     Start-Process $url
     $proc.WaitForExit()
     Write-Host '连接已结束。重新双击入口可以重连。'

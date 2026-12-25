@@ -56,7 +56,7 @@ async function send(action,success='已保存'){
     const newId=await action()
     if(modal.value===before) modal.value=''
     if (before!=='教师账号' || groups.value.length) emit('refresh',typeof newId==='number'?newId:undefined)
-    await load()
+    if(action!==deleteSection) await load()
     emit('notify',success)
   } catch(e){
     error.value=e.message
@@ -95,6 +95,15 @@ async function submit(){
       if (f.password) await api('/lab-api/admin/users/'+f.id+'/reset-password',{method:'POST',body:{password:f.password}})
       break
   }
+}
+function removeSection(){
+  const {term,name}=group.value
+  if(confirm(`永久删除「${term} · ${name}」？\n本班名单、公告、课件、个人及团队作业、提交和批改记录将被删除，无法恢复。\n师生账号及个人工作区保留，班内团队将归档并停用团队密钥。`))
+    send(deleteSection,'已删除班级')
+}
+async function deleteSection(){
+  const {id,term,name}=group.value
+  await api('/lab-api/sections/'+id,{method:'DELETE',body:{term,name}})
 }
 function archive(){
   const archived=!group.value.archived
@@ -221,7 +230,9 @@ function removeStudent(){
       </template>
       <label v-else-if="modal==='安排补交'">{{form.title}} · 补交截止时间<input type="datetime-local" required v-model="form.date"></label>
       <p v-if="error" class="form-error" role="alert">{{error}}</p>
-      <div class="bar"><button type="button" class="button secondary" :disabled="busy" @click="modal=''">关闭</button>
+      <div class="bar">
+        <button v-if="admin && modal==='班级设置' && form.id && form.id===group?.id" type="button" class="button secondary danger-text" style="margin-right:auto" :disabled="busy" @click="removeSection">删除班级</button>
+        <button type="button" class="button secondary" :disabled="busy" @click="modal=''">关闭</button>
         <button v-if="modal!=='账号已创建'" class="button primary" :disabled="busy || (modal==='转班' && (!!form.team || !form.target)) || (modal==='加入已有账号'&&!selected.length)">{{busy?'正在处理…':'确认保存'}}</button></div>
     </form>
   </div>

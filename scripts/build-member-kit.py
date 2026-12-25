@@ -45,25 +45,25 @@ def main():
     if out==ROOT or ROOT in out.parents:
         p.error('Choose a separate output directory outside the project')
     out.mkdir(parents=True,exist_ok=True)
-    member=out/'AILab3-组员访问工具包.zip'
-    admin=out/'AILab3-负责人授权工具.zip'
+    member=out/'AILab4-组员访问工具包.zip'
+    admin=out/'AILab4-负责人授权工具.zip'
     if member.exists() or admin.exists():
         p.error('Choose an unused output directory. Existing archives are preserved.')
     for archive,role,actions in [
-        (member,'member',{'首次配置':'setup','打开正式平台':'formal','打开空白演示':'blank'}),
-        (admin,'admin',{'检查服务器':'check','授权正式平台':'grant','授权正式和空白':'both','查询授权':'list','撤销组员':'revoke'})]:
+        (member,'member',{'首次配置':'setup','打开正式平台':'formal','打开空白演示':'blank','打开预设演示':'sample'}),
+        (admin,'admin',{'检查服务器':'check','授权正式平台':'grant','授权正式和空白':'both','授权两个演示':'demos','授权正式和两个演示':'all','查询授权':'list','撤销组员':'revoke'})]:
         prefix=archive.stem+'/'
         with zipfile.ZipFile(archive,'x',zipfile.ZIP_DEFLATED) as z:
             for name,action in actions.items():
                 z.writestr(prefix+name+'.cmd',command(role,action))
             for name in ['common.ps1',role+'.ps1']:
-                z.writestr(prefix+name,windows((SRC/name).read_text(encoding='utf8')))
-            z.writestr(prefix+'使用说明.txt',windows((SRC/(role+'.txt')).read_text(encoding='utf8')))
+                z.writestr(prefix+name,windows((SRC/name).read_text(encoding='utf-8-sig')))
+            z.writestr(prefix+'使用说明.txt',windows((SRC/(role+'.txt')).read_text(encoding='utf-8-sig')))
             z.writestr(prefix+'known_hosts',(host+' ssh-ed25519 '+fields[1]+'\n').encode('ascii'))
             cfg=config.copy()
             if role=='admin':
                 cfg['operator']=a.operator
-                z.writestr(prefix+'manage.py',(SRC/'manage.py').read_text(encoding='utf8'))
+                z.writestr(prefix+'manage.py',(SRC/'manage.py').read_text(encoding='utf-8-sig'))
             z.writestr(prefix+'server.json',json.dumps(cfg,indent=2))
         print(archive)
 if __name__=='__main__':

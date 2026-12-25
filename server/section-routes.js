@@ -8,7 +8,7 @@ import { transaction, withTeamLock, member, archiveTeam } from './teams.js'
 import { teamKeys } from './team-keys.js'
 import { sectionFor, enrolled, enroll, check, teachingOnly, roster } from './sections.js'
 import { config } from './config.js'
-import { materialDir } from './course.js'
+import { materialDir, submissionDir } from './course.js'
 
 function clean(value,n) { return String(value ?? '').trim().slice(0,n) }
 function overview(section,user) {
@@ -96,6 +96,52 @@ export function sectionRouter({auth,adminOnly,cancelExports}) {
       return sid
     })
     res.json({id})
+  })
+  router.delete('/sections/:id',...admin,async(req,res)=>{
+    await withTeamLock(async()=>{
+      const section=sectionFor(req.user,req.params.id)
+      const {id,name,term}=section
+      check(req.body?.name===name && req.body?.term===term,
+        '班级信息已变化，请刷新后重新确认',409)
+      const teams=db.prepare('SELECT id FROM teams WHERE section_id=? AND archived=0').all(id)
+      for (const team of teams) await teamKeys.disable(team.id)
+      const files=[]
+      transaction(()=>{
+        const current=sectionFor(req.user,id)
+        check(current.name===name && current.term===term,'班级信息已变化，请刷新后重新确认',409)
+        for (const team of teams) archiveTeam(team.id)
+        db.prepare('UPDATE teams SET section_id=NULL WHERE section_id=?').run(id)
+        const teamDir=path.join(config.dataDir,'team-assignments')
+        const assignments='SELECT id FROM team_assignments WHERE section_id=?'
+        const lessons='SELECT id FROM course_lessons WHERE section_id=?'
+        for (const [table,dir,condition] of [
+          ['lesson_materials',materialDir,'lesson_id IN ('+lessons+')'],
+          ['assignment_submissions',submissionDir,'lesson_id IN ('+lessons+')'],
+          ['team_assignment_materials',teamDir,'assignment_id IN ('+assignments+')'],
+          ['team_assignment_submissions',teamDir,'assignment_id IN ('+assignments+')']
+        ]) {
+          for (const row of db.prepare('SELECT stored_name FROM '+table+' WHERE '+condition).all(id)) {
+            const file=path.resolve(dir,row.stored_name)
+            if (path.dirname(file)===path.resolve(dir)) files.push({file,recursive:dir===submissionDir})
+          }
+        }
+        for (const table of ['team_assignment_targets','team_assignment_materials','team_assignment_submissions'])
+          db.prepare('DELETE FROM '+table+' WHERE assignment_id IN ('+assignments+')').run(id)
+        // Lesson children cascade. User accounts and personal workspaces stay intact.
+        for (const table of ['team_assignments','course_lessons','section_archived_teams','enrollments','section_staff'])
+          db.prepare('DELETE FROM '+table+' WHERE section_id=?').run(id)
+        db.prepare('DELETE FROM sections WHERE id=?').run(id)
+        audit(req.user.id,'sections.deleted',null,{sectionId:id,name,term})
+      })
+      cancelExports(id)
+      return files
+    }).then(async files=>{
+      for (const {file,recursive} of files) {
+        try { await fs.promises.rm(file,{force:true,recursive,maxRetries:3}) }
+        catch (err) { console.error('班级附件清理失败',req.params.id,err) }
+      }
+    })
+    res.json({ok:true})
   })
   router.post('/sections/:id/archive',...admin,async(req,res)=>{
     const archived=req.body.archived

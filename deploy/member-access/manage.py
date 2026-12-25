@@ -15,7 +15,7 @@ Match User ailabm-*
     KbdInteractiveAuthentication no
     AllowTcpForwarding local
     AllowStreamLocalForwarding no
-    PermitOpen 127.0.0.1:6767 127.0.0.1:6769
+    PermitOpen 127.0.0.1:6767 127.0.0.1:6768 127.0.0.1:6769
     PermitListen none
     PermitTTY no
     X11Forwarding no
@@ -96,6 +96,8 @@ def prepare(apply=False):
         run('systemctl','reload','ssh')
         raise
 
+SCOPES={'formal':(6767,), 'both':(6767,6769), 'demos':(6768,6769), 'all':(6767,6768,6769)}
+
 def read_entry(path):
     name=path.name
     require(re.fullmatch(r'ailabm-[0-9a-f]{16}',name) and managed(name) and
@@ -103,22 +105,30 @@ def read_entry(path):
     parts=path.read_text().split()
     ident,fp=public(parts[2])
     require(name=='ailabm-'+ident and parts[1]=='ssh-ed25519','Key mismatch')
-    return ident,fp,'both' if ':6769"' in parts[0] else 'formal'
+    ports=tuple(int(v) for v in re.findall(r'permitopen="127[.]0[.]0[.]1:(\d+)"',parts[0]))
+    for scope,allowed in SCOPES.items():
+        if ports==allowed:
+            return ident,fp,scope
+    raise ValueError('Unknown tunnel scope')
 
-def grant(blob,both):
+def grant(blob,scope):
     ident,fp=public(blob)
     name='ailabm-'+ident
     path=KEYS/name
-    if both:
-        req=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with req.open('http://127.0.0.1:6769/lab-api/mode',timeout=4) as r:
+    ports=SCOPES[scope]
+    req=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for port in ports:
+        if port==6767:
+            continue
+        with req.open(f'http://127.0.0.1:{port}/lab-api/mode',timeout=4) as r:
             mode=json.load(r)
-            require(r.headers.get('X-AILab-Version')=='3' and mode.get('blankDemo') is True
-                    and mode.get('initialSetup') is False,'Initialize blank demo privately before granting both')
+            require(r.headers.get('X-AILab-Version')=='3' and mode.get('demo') is True
+                    and mode.get('blankDemo') is (port==6769),'Unexpected demo mode')
+            require(mode.get('initialSetup') is False,'Change blank demo admin password before granting access')
     existing=managed(name)
     if path.exists():
         require(read_entry(path)[1]==fp,'Key collision')
-        require(both or read_entry(path)[2]=='formal','Revoke first to remove blank access')
+        require(set(SCOPES[read_entry(path)[2]]).issubset(ports),'Revoke before removing existing access')
     prepare(True)
     KEYS.mkdir(mode=0o755,exist_ok=True)
     require(not KEYS.is_symlink() and KEYS.stat().st_uid==0 and KEYS.stat().st_mode & 0o022==0,'Unsafe key directory')
@@ -127,9 +137,9 @@ def grant(blob,both):
             '/usr/sbin/nologin','--comment',MARK,'--gid','nogroup',name)
     require(managed(name),'Missing managed account')
     policy_check(name=name)
-    limits='restrict,port-forwarding,command="/usr/sbin/nologin",permitopen="127.0.0.1:6767"'
-    if both:
-        limits+=',permitopen="127.0.0.1:6769"'
+    limits='restrict,port-forwarding,command="/usr/sbin/nologin"'
+    for port in ports:
+        limits+=f',permitopen="127.0.0.1:{port}"'
     with tempfile.NamedTemporaryFile(mode='w',dir=KEYS,delete=False) as f:
         f.write(limits+' ssh-ed25519 '+blob+'\n')
     os.chmod(f.name,0o644)
@@ -151,8 +161,8 @@ def main(args):
             for p in entries:
                 print(*read_entry(p))
             print('ACTIVE KEYS:',len(entries))
-        elif len(args)==2 and args[0] in ('grant','both'):
-            grant(args[1],args[0]=='both')
+        elif len(args)==2 and args[0] in ('grant','both','demos','all'):
+            grant(args[1],'formal' if args[0]=='grant' else args[0])
         elif len(args)==2 and args[0]=='revoke':
             require(re.fullmatch('[0-9a-f]{16}',args[1]),'Invalid device ID')
             name='ailabm-'+args[1]
@@ -165,7 +175,7 @@ def main(args):
             require(result.returncode in (0,1),'Check active sessions manually')
             print('REVOKED',args[1])
         else:
-            raise ValueError('check | list | grant BASE64 | both BASE64 | revoke DEVICE_ID')
+            raise ValueError('check | list | grant BASE64 | both BASE64 | demos BASE64 | all BASE64 | revoke DEVICE_ID')
 
 if __name__=='__main__':
     try:

@@ -23,12 +23,13 @@ class AccessTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as path:
             folder=Path(path)
             self.assertEqual(self.build(folder).returncode,0)
-            with zipfile.ZipFile(folder/'AILab3-组员访问工具包.zip') as z:
+            with zipfile.ZipFile(folder/'AILab4-组员访问工具包.zip') as z:
                 self.assertEqual({Path(p).name for p in z.namelist()},
-                    {'首次配置.cmd','打开正式平台.cmd','打开空白演示.cmd','common.ps1','member.ps1','known_hosts','server.json','使用说明.txt'})
+                    {'首次配置.cmd','打开正式平台.cmd','打开空白演示.cmd','打开预设演示.cmd','common.ps1','member.ps1','known_hosts','server.json','使用说明.txt'})
                 content=b''.join(z.read(p) for p in z.namelist())
                 for item in (b'PRIVATE KEY',b'_ailab.pem',b'ignored-comment',b'ecs-user',b'sudo -n'):
                     self.assertNotIn(item,content)
+                self.assertTrue(z.read('AILab4-组员访问工具包/member.ps1').decode('utf-8-sig').startswith('param('))
                 self.assertIn(b'StrictHostKeyChecking=yes',content)
             self.assertNotEqual(self.build(folder).returncode,0)
 
@@ -63,18 +64,30 @@ class AccessTest(unittest.TestCase):
             response=opener.return_value.open.return_value.__enter__.return_value
             response.headers={'X-AILab-Version':'3'}
             key=keys/('ailabm-'+ID)
-            members.grant(BLOB,False)
+            members.grant(BLOB,'formal')
             self.assertEqual(members.read_entry(key)[2],'formal')
             self.assertIn('permitopen="127.0.0.1:6767"',key.read_text())
             self.assertNotIn(':6769',key.read_text())
-            response.read.return_value=b'{"blankDemo":true,"initialSetup":true}'
+            response.read.return_value=b'{"demo":true,"blankDemo":true,"initialSetup":true}'
             with self.assertRaises(ValueError):
-                members.grant(BLOB,True)
-            response.read.return_value=b'{"blankDemo":true,"initialSetup":false}'
-            members.grant(BLOB,True)
+                members.grant(BLOB,'both')
+            response.read.return_value=b'{"demo":true,"blankDemo":true,"initialSetup":false}'
+            members.grant(BLOB,'both')
             self.assertEqual(members.read_entry(key)[2],'both')
             with self.assertRaises(ValueError):
-                members.grant(BLOB,False)
+                members.grant(BLOB,'formal')
+            sample=b'{"demo":true,"blankDemo":false,"initialSetup":false}'
+            blank=response.read.return_value
+            response.read.side_effect=[sample,blank]
+            with self.assertRaises(ValueError):
+                members.grant(BLOB,'demos')
+            key.unlink()
+            response.read.side_effect=[sample,blank,sample,blank]
+            members.grant(BLOB,'demos')
+            self.assertNotIn(':6767',key.read_text())
+            self.assertEqual(members.read_entry(key)[2],'demos')
+            members.grant(BLOB,'all')
+            self.assertEqual(members.read_entry(key)[2],'all')
             self.assertIn('MaxSessions 0',members.RULES)
             self.assertIn('AllowTcpForwarding local',members.RULES)
             self.assertIn('AllowStreamLocalForwarding no',members.RULES)

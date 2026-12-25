@@ -1,6 +1,6 @@
-param([ValidateSet('check','list','grant','both','revoke')][string]$Action)
+param([ValidateSet('check','list','grant','both','demos','all','revoke')][string]$Action)
 . "$PSScriptRoot\common.ps1"
-$key = Join-Path $env:USERPROFILE 'Downloads\_ailab.pem'
+$key = Join-Path $env:USERPROFILE 'Downloads\_ailab4.pem'
 if (!(Test-Path -LiteralPath $key -PathType Leaf)) {
     $key=(Read-Host '请输入本机管理员 SSH 私钥的文件路径，不要粘贴私钥内容').Trim('"')
     if (!(Test-Path -LiteralPath $key -PathType Leaf)) {throw '找不到管理员密钥。'}
@@ -12,10 +12,10 @@ function Invoke-MemberAdmin([string]$operation) {
     $script | & $ssh @opts -i $key -T ($cfg.operator+'@'+$endpoint) ('sudo -n python3 - '+$operation)
     if ($LASTEXITCODE -ne 0) {throw '操作失败。请核实服务器身份、SSH 权限、免交互 sudo 和上方具体提示。'}
 }
-if ($Action -in 'grant','both') {
+if ($Action -in 'grant','both','demos','all') {
     $line=Read-Host '请粘贴组员公钥文件中的一整行（ssh-ed25519 开头）'
     $device=Read-MemberPublicKey $line
-    $scope=if($Action -eq 'grant') {'仅正式平台'} else {'正式平台和空白演示'}
+    $scope=if($Action -eq 'grant') {'仅正式平台'} elseif ($Action -eq 'demos') {'仅预设和空白演示（预设含超级管理员）'} elseif ($Action -eq 'all') {'正式平台和两个演示（预设含超级管理员）'} else {'正式平台和空白演示'}
     Write-Host "设备编号  $($device.Id)    权限  $scope"
     Write-Host "指纹  $($device.Fingerprint)"
     Write-Host '请与组员核对身份和设备编号。首次授权会安装限权 SSH 规则、检查并重载 SSH 服务。'

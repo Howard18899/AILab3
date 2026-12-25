@@ -266,3 +266,24 @@ test('Feedback state, page bounds and sending limits', async () => {
   await bob('feedback', {content:'第六次'}, 429)
   assert.equal((await bob('feedback/mine?page=2')).items.length, 0)
 })
+
+test('Only admins may delete a confirmed section, retaining accounts and other classes', async()=>{
+  const {name,term}=first
+  const route='sections/'+first.id
+  const users=db.prepare('SELECT id FROM users ORDER BY id').all()
+  const other=await admin('sections/'+second.id+'/roster')
+  await monday(route,{name,term},403,'DELETE')
+  await alice(route,{name,term},403,'DELETE')
+  await admin(route,{name:'wrong',term},409,'DELETE')
+  const {submissionDir}=await import('../server/course.js')
+  const files=db.prepare('SELECT stored_name FROM assignment_submissions WHERE lesson_id IN (SELECT id FROM course_lessons WHERE section_id=?)').all(first.id)
+  assert.ok(files.some(row=>fs.existsSync(path.join(submissionDir,row.stored_name))))
+  await admin(route,{name,term},200,'DELETE')
+  assert.ok(files.every(row=>!fs.existsSync(path.join(submissionDir,row.stored_name))))
+  assert.ok(!(await admin('sections')).sections.some(s=>s.id===first.id))
+  assert.deepEqual(db.prepare('SELECT id FROM users ORDER BY id').all(),users)
+  assert.deepEqual(await admin('sections/'+second.id+'/roster'),other)
+  assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[])
+  const {id}=await admin('sections',{name,term})
+  await admin('sections/'+id,{name,term},200,'DELETE')
+})
